@@ -258,6 +258,10 @@ async function refreshPackagesAdmin(admin){
                 <span id="pkgFeatToggle_${p.id}" class="u-fs11 muted">▸</span>
                 <span class="muted" style="font-size:12px;font-weight:700;">Bu pakette hangi özellikler olacak <span class="u-fw4">(${(p.features||[]).length}/${(APP.featureCatalog||[]).length} seçili)</span></span>
               </div>
+              <div class="pkg-play" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 8px;font-size:12px;"><span class="muted u-fw7">▶ Google Play:</span>
+                <input id="pkg_play_${p.id}" value="${escapeAttr(p.play_product_id || '')}" placeholder="ürün kimliği (ör. peyktan_${escapeAttr(String(p.id).toLowerCase())})" style="width:240px;margin:0;" title="Play Console › Para kazanma › Abonelikler'de oluşturduğunuz abonelik ürününün kimliği">
+                <input id="pkg_playplan_${p.id}" value="${escapeAttr(p.play_base_plan || '')}" placeholder="temel plan (ör. aylik)" style="width:160px;margin:0;" title="Abonelik ürünündeki temel planın kimliği">
+                <small class="muted">Boş bırakılırsa bu paket Android uygulamasında satılmaz.</small></div>
               <div id="pkgFeatPanel_${p.id}" style="display:none;margin-top:10px;">
                 ${featureCheckboxesHtml('pkg_feat_'+p.id, p.features||[])}
                 ${includedAddonsHtml('pkg_inc_'+p.id, p.included_addons||[])}
@@ -387,6 +391,8 @@ async function savePackageRow(id){
   if(error){ alert(error.message); return; }
   const { error: e2 } = await sb.rpc('admin_set_package_addons', { p_token: admin.session_token, p_id: id, p_addons: readIncludedAddons('pkg_inc_'+id) });
   if(e2){ alert(e2.message); return; }
+  const pp = document.getElementById('pkg_play_'+id);
+  if(pp){ const { error: e3 } = await sb.rpc('admin_set_package_play', { p_token: admin.session_token, p_id: id, p_product: pp.value.trim().toLowerCase(), p_base_plan: (document.getElementById('pkg_playplan_'+id).value || '').trim().toLowerCase() }); if(e3){ alert(e3.message); return; } }
   showToast('Paket kaydedildi ✓');
   refreshPackagesAdmin(admin);
 }

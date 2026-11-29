@@ -352,7 +352,7 @@ function renderSubscriptionPanel(lic){
       <div class="sub-cta">
         <button type="button" class="ghost-btn pkg-change-btn" ${act('openPackagePicker')}>📦 Paketi değiştir / yükselt</button>
         ${billingCycleSelectorHtml()}
-        ${perpetual ? '<span class="sub-soon">♾️ Yenileme gerekmez</span>' : `<button id="renewBtn" disabled title="Kartla ödeme yakında açılacak">💳 Kredi Kartı ile Öde</button>
+        ${perpetual ? '<span class="sub-soon">♾️ Yenileme gerekmez</span>' : (typeof playAvailable === 'function' && playAvailable()) ? playBillingHtml(lic) : `<button id="renewBtn" disabled title="Kartla ödeme yakında açılacak">💳 Kredi Kartı ile Öde</button>
         <span class="sub-soon">🔜 Kart ile ödeme yakında</span>`}
       </div>
       <div class="error" id="renewErr" style="grid-column:1/-1;text-align:left;"></div>

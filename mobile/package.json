@@ -1,7 +1,7 @@
 {
   "name": "peyktan-mobile",
   "version": "1.0.0",
-  "description": "Peyktan - Restoran Yönetim Sistemi Mobil Uygulaması (Android/iOS)",
+  "description": "Peyktan - Restoran Y\u00f6netim Sistemi Mobil Uygulamas\u0131 (Android/iOS)",
   "private": true,
   "scripts": {
     "sync": "cap sync"
@@ -12,7 +12,8 @@
     "@capacitor/app": "^8.0.0",
     "@capacitor/core": "^8.0.0",
     "@capacitor/ios": "^8.0.0",
-    "@capacitor/push-notifications": "^8.0.0"
+    "@capacitor/push-notifications": "^8.0.0",
+    "@capgo/native-purchases": "^8.11.0"
   },
   "devDependencies": {
     "@capacitor/assets": "^3.0.5",
