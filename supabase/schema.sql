@@ -2505,6 +2505,31 @@ $$;
 
 
 --
+-- Name: _play_apply(uuid, text, text, text, timestamp with time zone, boolean, jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public._play_apply(p_restaurant uuid, p_token text, p_product text, p_state text, p_expires timestamp with time zone, p_auto boolean, p_raw jsonb) RETURNS json
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare v_pkg text; v_cur timestamptz; v_active boolean;
+begin
+  if not exists (select 1 from restaurants where id = p_restaurant) then raise exception 'İşletme bulunamadı'; end if;
+  select id into v_pkg from packages where play_product_id = p_product limit 1;
+  insert into play_subscriptions(purchase_token, restaurant_id, package_id, product_id, state, expires_at, auto_renewing, raw)
+    values (p_token, p_restaurant, v_pkg, p_product, p_state, p_expires, p_auto, p_raw)
+  on conflict (purchase_token) do update set state = excluded.state, expires_at = excluded.expires_at, auto_renewing = excluded.auto_renewing,
+    package_id = coalesce(excluded.package_id, play_subscriptions.package_id), raw = excluded.raw, updated_at = now();
+  v_active := p_state in ('SUBSCRIPTION_STATE_ACTIVE','SUBSCRIPTION_STATE_IN_GRACE_PERIOD','SUBSCRIPTION_STATE_CANCELED') and p_expires > now();
+  select expires_at into v_cur from restaurants where id = p_restaurant;
+  if v_active and (v_cur is null or p_expires > v_cur) then
+    update restaurants set expires_at = p_expires, package_id = coalesce(v_pkg, package_id) where id = p_restaurant;
+  end if;
+  return json_build_object('active', v_active, 'expires_at', greatest(coalesce(v_cur, p_expires), p_expires), 'package_id', v_pkg);
+end $$;
+
+
+--
 -- Name: _prev_business_day(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -5036,7 +5061,7 @@ CREATE FUNCTION public.admin_list_packages(p_token uuid) RETURNS json
 begin
   perform _platform_admin_check(p_token);
   return (select coalesce(json_agg(row_to_json(t) order by t.sort_order), '[]'::json) from (
-    select p.id, p.name, p.description, p.max_users, p.max_branches, p.price, p.price_yearly, p.is_popular, p.active, p.features, p.included_addons, p.sort_order,
+    select p.id, p.name, p.description, p.max_users, p.max_branches, p.price, p.price_yearly, p.is_popular, p.active, p.features, p.included_addons, p.sort_order, p.play_product_id, p.play_base_plan,
       (select count(*) from restaurants r where r.package_id = p.id) as restaurant_count
     from packages p
   ) t);
@@ -5357,6 +5382,22 @@ begin
     select distinct fc.id from feature_catalog fc where fc.is_addon and fc.id = any(coalesce(p_addons,'{}')))
   where id = p_id;
 end $$;
+
+
+--
+-- Name: admin_set_package_play(uuid, text, text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.admin_set_package_play(p_token uuid, p_id text, p_product text, p_base_plan text) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+begin
+  perform _platform_admin_check(p_token);
+  if not exists(select 1 from packages where id = p_id) then raise exception 'Paket bulunamadı'; end if;
+  if coalesce(trim(p_product),'') <> '' and trim(p_product) !~ '^[a-z0-9][a-z0-9._]{0,99}$' then raise exception 'Ürün kimliği yalnızca küçük harf, rakam, nokta ve alt çizgi içerebilir'; end if;
+  update packages set play_product_id = nullif(trim(p_product),''), play_base_plan = nullif(trim(p_base_plan),'') where id = p_id;
+end $_$;
 
 
 --
@@ -9087,6 +9128,24 @@ $$;
 
 
 --
+-- Name: get_play_products(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.get_play_products(p_token uuid) RETURNS json
+    LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare s staff_sessions%rowtype; begin
+  s := _session_check(p_token);
+  return json_build_object('restaurant_id', s.restaurant_id,
+    'products', coalesce((select json_agg(json_build_object('package_id', id, 'name', name, 'product_id', play_product_id, 'base_plan', coalesce(play_base_plan,'aylik'), 'price', price) order by sort_order)
+      from packages where active and play_product_id is not null), '[]'::json),
+    'current', (select json_build_object('product_id', product_id, 'state', state, 'expires_at', expires_at, 'auto_renewing', auto_renewing)
+      from play_subscriptions where restaurant_id = s.restaurant_id order by updated_at desc limit 1));
+end $$;
+
+
+--
 -- Name: get_print_job_status(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -10957,6 +11016,21 @@ begin
   return (select coalesce(json_agg(json_build_object('ingredient_id', l.ingredient_id, 'name', i.name, 'unit', i.unit, 'kind', l.kind, 'qty', l.qty, 'at', l.at, 'user', u.username) order by l.at desc), '[]'::json)
     from ingredient_prep_log l join ingredients i on i.id = l.ingredient_id left join app_users u on u.id = l.user_id
     where l.restaurant_id = s.restaurant_id and l.at > now() - make_interval(days => least(greatest(coalesce(p_days, 14), 1), 90)));
+end $$;
+
+
+--
+-- Name: list_printer_backups(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.list_printer_backups(p_token uuid) RETURNS json
+    LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare s staff_sessions%rowtype; begin
+  s := _session_check(p_token);
+  return coalesce((select json_agg(json_build_object('device_name', device_name, 'config', config, 'updated_at', updated_at) order by updated_at desc)
+    from printer_backups where restaurant_id = s.restaurant_id and user_id = s.user_id), '[]'::json);
 end $$;
 
 
@@ -13164,6 +13238,22 @@ begin
   end if;
   return v_id;
 end; $_$;
+
+
+--
+-- Name: save_printer_backup(uuid, text, jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.save_printer_backup(p_token uuid, p_device_name text, p_config jsonb) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare s staff_sessions%rowtype; begin
+  s := _session_check(p_token);
+  if p_config is null or jsonb_typeof(p_config) <> 'object' or length(p_config::text) > 200000 then raise exception 'Geçersiz ayar'; end if;
+  insert into printer_backups(restaurant_id, user_id, device_name, config) values (s.restaurant_id, s.user_id, left(coalesce(nullif(trim(p_device_name),''),'Cihaz'),80), p_config)
+  on conflict (restaurant_id, user_id, device_name) do update set config = excluded.config, updated_at = now();
+end $$;
 
 
 --
@@ -19262,7 +19352,9 @@ CREATE TABLE public.packages (
     features text[] DEFAULT ARRAY['order'::text, 'packages'::text, 'kitchen'::text, 'payments'::text, 'settings_stations'::text, 'settings_zones'::text, 'settings_products'::text, 'settings_ingredients'::text, 'settings_users'::text, 'settings_flags'::text, 'crm'::text, 'reservations'::text, 'purchasing'::text, 'reports'::text] NOT NULL,
     max_branches integer DEFAULT 1 NOT NULL,
     price_yearly numeric,
-    included_addons text[] DEFAULT '{}'::text[] NOT NULL
+    included_addons text[] DEFAULT '{}'::text[] NOT NULL,
+    play_product_id text,
+    play_base_plan text
 );
 
 
@@ -19343,6 +19435,24 @@ CREATE TABLE public.platform_admins (
 
 
 --
+-- Name: play_subscriptions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.play_subscriptions (
+    purchase_token text NOT NULL,
+    restaurant_id uuid NOT NULL,
+    package_id text,
+    product_id text NOT NULL,
+    state text,
+    expires_at timestamp with time zone,
+    auto_renewing boolean,
+    raw jsonb,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: print_jobs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -19358,6 +19468,20 @@ CREATE TABLE public.print_jobs (
     claimed_at timestamp with time zone,
     done_at timestamp with time zone,
     CONSTRAINT print_jobs_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'printing'::text, 'done'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: printer_backups; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.printer_backups (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    restaurant_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    device_name text NOT NULL,
+    config jsonb NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 
@@ -20938,6 +21062,14 @@ ALTER TABLE ONLY public.platform_settings
 
 
 --
+-- Name: play_subscriptions play_subscriptions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.play_subscriptions
+    ADD CONSTRAINT play_subscriptions_pkey PRIMARY KEY (purchase_token);
+
+
+--
 -- Name: purchase_orders po_status_chk; Type: CHECK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -20959,6 +21091,22 @@ ALTER TABLE public.purchase_order_items
 
 ALTER TABLE ONLY public.print_jobs
     ADD CONSTRAINT print_jobs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: printer_backups printer_backups_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.printer_backups
+    ADD CONSTRAINT printer_backups_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: printer_backups printer_backups_restaurant_id_user_id_device_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.printer_backups
+    ADD CONSTRAINT printer_backups_restaurant_id_user_id_device_name_key UNIQUE (restaurant_id, user_id, device_name);
 
 
 --
@@ -23832,6 +23980,14 @@ ALTER TABLE ONLY public.platform_admin_sessions
 
 
 --
+-- Name: play_subscriptions play_subscriptions_restaurant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.play_subscriptions
+    ADD CONSTRAINT play_subscriptions_restaurant_id_fkey FOREIGN KEY (restaurant_id) REFERENCES public.restaurants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: print_jobs print_jobs_restaurant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -23845,6 +24001,22 @@ ALTER TABLE ONLY public.print_jobs
 
 ALTER TABLE ONLY public.print_jobs
     ADD CONSTRAINT print_jobs_target_id_fkey FOREIGN KEY (target_id) REFERENCES public.shared_printers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: printer_backups printer_backups_restaurant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.printer_backups
+    ADD CONSTRAINT printer_backups_restaurant_id_fkey FOREIGN KEY (restaurant_id) REFERENCES public.restaurants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: printer_backups printer_backups_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.printer_backups
+    ADD CONSTRAINT printer_backups_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.app_users(id) ON DELETE CASCADE;
 
 
 --
@@ -24784,10 +24956,22 @@ ALTER TABLE public.platform_admins ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.platform_settings ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: play_subscriptions; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.play_subscriptions ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: print_jobs; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
 ALTER TABLE public.print_jobs ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: printer_backups; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.printer_backups ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: product_images; Type: ROW SECURITY; Schema: public; Owner: -
