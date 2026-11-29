@@ -302,3 +302,4 @@ alter table customers add column if not exists created_by uuid, add column if no
 -- 2026-11-27: get_open_accounts_report ve get_open_account_entries artık 'reports' ya da 'payments' yetkisiyle (Ödemeler › Açık Hesaplar ekranı için).
 -- 2026-11-28: waiter_calls.table_id ve orders.table_id FK'leri ON DELETE SET NULL; delete_table / delete_zone açık (status='open') siparişli masada anlaşılır hata ile durur, aksi halde siler (geçmiş siparişlerde masa bağlantısı boşalır; sales_history.table_name korunur).
 -- 2026-11-29: printer_backups tablosu; save_printer_backup / list_printer_backups (cihaz yazıcı ayarlarının kullanıcı+cihaz adına sunucu yedeği).
+-- 2026-11-29: Google Play abonelikleri: packages.play_product_id/play_base_plan, play_subscriptions tablosu, _play_apply (service_role), get_play_products, admin_set_package_play; admin_list_packages Play alanlarını döner.
