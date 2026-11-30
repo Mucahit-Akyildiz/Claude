@@ -2,7 +2,7 @@
    Kart Google'da kayıtlı kalır, Google her ay otomatik çeker. Satın alımdan sonra ve her yenileme/iptalde
    sunucu Google'dan doğrulayıp işletmenin bitiş tarihini günceller (api/payment-callback?play=1, ?rtdn=1).
    Satın alıma işletme kimliği (obfuscated account id) eklenir; sunucu aboneliği buna göre işletmeye bağlar. */
-let PLAY = null;
+let PLAY = null, PLAY_CRED = null;
 function playPlugin(){ const C = window.Capacitor; return C && C.getPlatform && C.getPlatform() === 'android' && C.Plugins && C.Plugins.NativePurchases; }
 function playAvailable(){ return !!playPlugin(); }
 async function playLoad(){
@@ -23,13 +23,16 @@ async function playBuy(pkgId){
   const p = ((PLAY && PLAY.products) || []).find(x => x.package_id === pkgId); if(!p) return;
   const b = document.getElementById('playBuyBtn'); if(b){ b.disabled = true; b.textContent = 'Google Play açılıyor…'; }
   try{
-    const tx = await NP.purchaseProduct({ productIdentifier: p.product_id, planIdentifier: p.base_plan, productType: 'subs', appAccountToken: PLAY.restaurant_id || getSession().restaurant_id, autoAcknowledgePurchases: false });
+    const ses = getSession(), cred = PLAY_CRED;
+    const tx = await NP.purchaseProduct({ productIdentifier: p.product_id, planIdentifier: p.base_plan, productType: 'subs', appAccountToken: PLAY.restaurant_id || (ses && ses.restaurant_id), autoAcknowledgePurchases: false });
     if(!tx || !tx.purchaseToken) throw new Error('Satın alım tamamlanmadı');
-    const r = await withLoadingOverlay(fetch('/api/payment-callback?play=1', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: getSession().session_token, purchaseToken: tx.purchaseToken }) }));
+    const auth = cred ? { code: cred.code, username: cred.username, password: cred.password } : { token: ses.session_token };
+    const r = await withLoadingOverlay(fetch('/api/payment-callback?play=1', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ purchaseToken: tx.purchaseToken }, auth)) }));
     const j = await r.json().catch(() => ({}));
     if(!r.ok) throw new Error(j.error || 'Ödeme doğrulanamadı');
     PLAY = null;
     showToast('✅ Abonelik başladı · her ay otomatik yenilenecek');
+    if(cred){ PLAY_CRED = null; APP.authScreen = 'login'; render(); ['codeInput','userInput'].forEach((id, i) => { const el = document.getElementById(id); if(el) el.value = i ? cred.username : cred.code; }); return; }
     if(typeof renderSettingsContent === 'function') renderSettingsContent(getSession());
   }catch(e){
     const m = String(e && e.message || e);
@@ -41,4 +44,20 @@ function playManage(){
   const p = PLAY && PLAY.current;
   const url = 'https://play.google.com/store/account/subscriptions?package=com.peyktan.app' + (p && p.product_id ? '&sku=' + encodeURIComponent(p.product_id) : '');
   try{ window.open(url, '_system'); }catch(e){ location.href = url; }
+}
+
+/* Süresi dolmuş işletme (oturum açılamaz): Android'de yönetici bilgileriyle doğrulayıp Play'den abone olur. */
+async function playExpiredLoad(){
+  const code = document.getElementById('exCode').value.trim(), username = document.getElementById('exUser').value.trim(), password = document.getElementById('exPass').value;
+  const err = document.getElementById('exErr'), box = document.getElementById('exPlayBox'); err.textContent = '';
+  if(!code || !username || !password){ err.textContent = 'Tüm alanları doldurun'; return; }
+  try{
+    const { data, error } = await sb.rpc('get_play_products_by_login', { p_code: code, p_username: username, p_password: password });
+    if(error) throw error;
+    PLAY = data || {}; PLAY_CRED = { code, username, password };
+    const prods = PLAY.products || [];
+    if(!prods.length){ box.innerHTML = '<p class="muted">Google Play ile ödeme henüz hazır değil. Lütfen bizimle iletişime geçin.</p>'; return; }
+    box.innerHTML = '<p class="muted u-mbb10">Paketinizi seçin. Ücret her ay Google Play hesabınızdaki karttan otomatik çekilir, istediğiniz zaman iptal edebilirsiniz.</p>' +
+      prods.map(p => `<button type="button" class="${p.package_id === PLAY.package_id ? '' : 'ghost-btn'}" style="width:100%;margin-top:8px;" ${act('playBuy', p.package_id)}>▶ ${escapeHtml(p.name)} · ${money(Number(p.price) || 0)}/ay</button>`).join('');
+  }catch(e){ err.textContent = (e && e.message) || 'Doğrulanamadı'; }
 }
