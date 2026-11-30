@@ -69,10 +69,13 @@ module.exports = async function playHandler(req, res) {
       res.status(200).json({ ok: true }); return;
     }
     // Uygulamadan: satın alım tamamlandı. Oturum ve işletme eşleşmesi kontrol edilir.
-    const { token, purchaseToken } = body;
-    if (!token || !purchaseToken) { res.status(400).json({ error: 'Eksik bilgi' }); return; }
-    const { data: ses, error: sErr } = await sb.rpc('_session_check', { p_token: String(token) });
-    if (sErr || !ses) { res.status(403).json({ error: 'Oturum geçersiz, yeniden giriş yapın.' }); return; }
+    // Oturum ya da (süresi dolmuş işletmede oturum açılamadığı için) yönetici giriş bilgileri.
+    const { token, purchaseToken, code, username, password } = body;
+    if (!purchaseToken || (!token && !(code && username && password))) { res.status(400).json({ error: 'Eksik bilgi' }); return; }
+    let ses = null;
+    if (token) { const r = await sb.rpc('_session_check', { p_token: String(token) }); if (!r.error) ses = r.data; }
+    else { const r = await sb.rpc('verify_restaurant_credentials', { p_code: String(code), p_username: String(username), p_password: String(password) }); if (!r.error && r.data && r.data[0]) ses = r.data[0]; }
+    if (!ses || !ses.restaurant_id) { res.status(403).json({ error: 'Oturum geçersiz, yeniden giriş yapın.' }); return; }
     const out = await syncPurchase(sb, String(purchaseToken));
     if (String(out.restaurant_id) !== String(ses.restaurant_id)) { res.status(403).json({ error: 'Bu satın alım başka bir işletmeye ait.' }); return; }
     res.status(200).json({ ok: true, active: !!out.active, expires_at: out.expires_at, package_id: out.package_id });

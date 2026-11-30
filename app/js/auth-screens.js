@@ -349,40 +349,29 @@ async function returnToCompanyPanel(){
    ile sahiplik doğrulanır, aktif/süresi-dolmuş olması önemli değil). */
 function renderExpiredScreen(app){
   const prefill = APP.expiredPrefill || {};
-  // Play Billing politikası: native uygulamada ödeme akışı gösterilmez.
-  if(isNativeApp()){
-    app.innerHTML = `
-      <div class="center-wrap"><div>
-      <div class="auth-brand"><img src="/assets/images/logo.webp" alt="Peyktan" class="auth-brand-logo"><span class="name">Peyktan</span></div>
-      <div class="box">
-        <h1>⏰ Aboneliğiniz Sona Erdi</h1>
-        <p class="muted">Abonelik işlemleri bu uygulama üzerinden yapılamaz. Lütfen bir bilgisayar veya tarayıcıdan hesabınıza giriş yapın; işlem tamamlandığında buradan tekrar giriş yapabilirsiniz.</p>
-        <p class="muted" style="text-align:center;margin-top:16px;font-size:13px;">
-          <a href="#" class="u-accent" ${act('setAuthScreen','login')}>← Girişe Dön</a>
-        </p>
-      </div></div></div>`;
-    APP.expiredPrefill = null;
-    return;
-  }
+  // Ödeme yalnızca Google Play ile alınır: Android uygulamasında abone olunur, diğer cihazlarda yönlendirilir.
+  const android = typeof playAvailable === 'function' && playAvailable();
+  const form = `<input id="exCode" placeholder="İşletme kodu" autocapitalize="none" value="${escapeAttr(prefill.code||'')}">
+      <input id="exUser" placeholder="Yönetici kullanıcı adı" autocapitalize="none" value="${escapeAttr(prefill.username||'')}">
+      <div class="pw-field-wrap"><input id="exPass" type="password" placeholder="Yönetici şifresi"><button type="button" class="pw-eye-btn" title="Şifreyi göster/gizle" ${act('togglePassVisible', 'exPass', '$this')}>👁️</button></div>
+      <button ${act('playExpiredLoad')}>▶ Google Play ile Abone Ol</button>
+      <div id="exPlayBox" style="margin-top:10px;"></div>`;
   app.innerHTML = `
-    <div class="center-wrap">
-    <div>
+    <div class="center-wrap"><div>
     <div class="auth-brand"><img src="/assets/images/logo.webp" alt="Peyktan" class="auth-brand-logo"><span class="name">Peyktan</span></div>
     <div class="box">
       <h1>⏰ Deneme Süreniz / Aboneliğiniz Sona Erdi</h1>
-      <p class="muted">Devam etmek için işletme bilgilerinizle ödemenizi tamamlayın - onaylanır onaylanmaz tekrar giriş yapabilirsiniz.</p>
-      <input id="exCode" placeholder="İşletme kodu" autocapitalize="none" value="${escapeAttr(prefill.code||'')}">
-      <input id="exUser" placeholder="Yönetici kullanıcı adı" autocapitalize="none" value="${escapeAttr(prefill.username||'')}">
-      <div class="pw-field-wrap"><input id="exPass" type="password" placeholder="Yönetici şifresi"><button type="button" class="pw-eye-btn" title="Şifreyi göster/gizle" ${act('togglePassVisible', 'exPass', '$this')}>👁️</button></div>
-      <button id="exPayBtn" ${act('startRenewalPayment')}>💳 Ödemeye Geç</button>
+      ${android ? `<p class="muted">Devam etmek için yönetici bilgilerinizle giriş yapıp Google Play üzerinden abone olun. Abonelik işletmenizin tüm cihazlarında geçerlidir.</p>${form}`
+        : `<p class="muted">Aboneliği başlatmak için Peyktan'ı <b>Android telefon ya da tabletinizden</b> açın ve yönetici hesabınızla "Google Play ile Abone Ol"a dokunun. Abonelik başlayınca bu cihaz da kendiliğinden açılır.</p>
+           <a href="https://play.google.com/store/apps/details?id=com.peyktan.app" target="_blank" rel="noopener" class="u-accent" style="display:block;text-align:center;margin-top:12px;font-weight:700;">▶ Google Play'de Peyktan</a>
+           <p class="muted" style="font-size:12.5px;margin-top:12px;">Android cihazınız yoksa bizimle iletişime geçin: support@peyktan.com</p>`}
       <div class="error" id="exErr"></div>
       <p class="muted" style="text-align:center;margin-top:16px;font-size:13px;">
         <a href="#" class="u-accent" ${act('setAuthScreen','login')}>← Girişe Dön</a>
       </p>
-    </div>
-    </div>
-    </div>`;
+    </div></div></div>`;
   APP.expiredPrefill = null;
+  return;
 }
 async function startRenewalPayment(){
   const code = document.getElementById('exCode').value.trim();
@@ -512,8 +501,7 @@ async function doVerifyPasswordReset(){
 }
 
 function renderSignupScreen(app){
-  // Google Play: uygulama içinde Play Billing dışı ücretli abonelik satılmaz; kayıt/paket seçimi yalnızca web'de.
-  if(isNativeApp()){ APP.authScreen = 'login'; renderLoginScreen(app); return; }
+  // Kayıtta ödeme alınmaz: 7 gün ücretsiz deneme, sonrasında Google Play aboneliği (Android uygulamasından).
   app.innerHTML = `
     <div class="center-wrap">
     <div>
@@ -528,17 +516,13 @@ function renderSignupScreen(app){
         <input id="suPhone" type="tel" placeholder="Telefon (örn. 5551234567)">
         <input id="suAdminUser" placeholder="Yönetici kullanıcı adı (büyük/küçük harf önemli)" autocapitalize="none">
         <div class="pw-field-wrap"><input id="suAdminPass" type="password" placeholder="Yönetici şifresi"><button type="button" class="pw-eye-btn" title="Şifreyi göster/gizle" ${act('togglePassVisible', 'suAdminPass', '$this')}>👁️</button></div>
-        <input id="suIdentityNumber" placeholder="T.C. Kimlik Numarası (fatura için)" inputmode="numeric" maxlength="11">
-        <input id="suPromo" placeholder="İndirim kodu (varsa)" autocapitalize="none" style="text-transform:uppercase;">
         <div id="pkgCards" class="pkg-grid"></div>
-        <div id="addonPicks" style="margin-top:14px;"></div>
-        <div id="cartTotal" style="margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;font-size:13.5px;"></div>
         <label style="display:flex;align-items:flex-start;gap:8px;margin-top:14px;font-size:12.5px;line-height:1.4;cursor:pointer;">
           <input id="suPrivacyConsent" type="checkbox" style="width:auto;margin:2px 0 0;flex-shrink:0;">
           <span><a href="/sozlesme/" target="_blank" rel="noopener" class="u-accent">Kullanım Sözleşmesi</a>'ni ve <a href="/gizlilik/" target="_blank" rel="noopener" class="u-accent">Gizlilik Politikası / KVKK Aydınlatma Metni</a>'ni okudum, kabul ediyorum.</span>
         </label>
-        <button style="margin-top:16px;" ${act('doStartSignup')} id="signupBtn">🛒 Satın Al ve Hesabı Oluştur</button>
-        <p class="muted" style="text-align:center;font-size:11.5px;margin-top:6px;">İlk 7 gün ücretsiz; kart bilgisi istenmez. Süre sonunda sepetinizdeki paket ve eklentilerin ücretiyle devam edersiniz. Yalnızca seçtiğiniz eklentiler hesabınıza açılır.</p>
+        <button style="margin-top:16px;" ${act('doStartSignup')} id="signupBtn">🎁 7 Gün Ücretsiz Başla</button>
+        <p class="muted" style="text-align:center;font-size:11.5px;margin-top:6px;">Kart bilgisi istenmez. 7 gün sonunda devam etmek isterseniz Peyktan Android uygulamasından Google Play ile aylık abone olursunuz; istediğiniz zaman iptal edebilirsiniz.</p>
       </div>
       <div id="signupStep2" style="display:none;">
         <p class="u-tc muted" id="otpInfo"></p>
@@ -649,12 +633,9 @@ async function doStartSignup(){
   const phone = document.getElementById('suPhone').value.trim().replace(/\s+/g,'');
   const adminUser = document.getElementById('suAdminUser').value.trim();
   const adminPass = document.getElementById('suAdminPass').value;
-  const identityNumber = document.getElementById('suIdentityNumber').value.trim();
-  const promo = document.getElementById('suPromo').value.trim();
-  if(!name || !code || !email || !phone || !adminUser || !adminPass || !identityNumber){ errBox.textContent = 'Tüm alanları doldurun'; return; }
+  if(!name || !code || !email || !phone || !adminUser || !adminPass){ errBox.textContent = 'Tüm alanları doldurun'; return; }
   if(!email.includes('@')){ errBox.textContent = 'Geçerli bir e-posta girin'; return; }
   if(phone.length<10){ errBox.textContent = 'Geçerli bir telefon numarası girin'; return; }
-  if(!isValidTcKimlikNo(identityNumber)){ errBox.textContent = 'Geçerli bir T.C. Kimlik Numarası girin'; return; }
   if(!APP.selectedPackage){ errBox.textContent = 'Bir paket seçin'; return; }
   if(!document.getElementById('suPrivacyConsent').checked){ errBox.textContent = 'Devam etmek için Kullanım Sözleşmesi\'ni ve Gizlilik Politikası\'nı kabul etmeniz gerekiyor'; return; }
   const btn = document.getElementById('signupBtn');
@@ -662,7 +643,7 @@ async function doStartSignup(){
   const { data, error } = await sb.rpc('start_registration', { p_email: email, p_phone: phone });
   btn.disabled = false; btn.textContent = 'Doğrulama Kodu Gönder';
   if(error){ errBox.textContent = error.message; return; }
-  APP.pendingSignup = { name, code, email, phone, adminUser, adminPass, identityNumber, promo };
+  APP.pendingSignup = { name, code, email, phone, adminUser, adminPass };
   document.getElementById('signupStep1').style.display='none';
   document.getElementById('signupStep2').style.display='block';
   document.getElementById('signupTitle').textContent='E-postanızı Doğrulayın';
@@ -687,8 +668,8 @@ async function doVerifySignup(){
     p_phone: p.phone, p_otp: otp,
     p_name: p.name, p_code: p.code, p_package_id: APP.selectedPackage, p_email: p.email,
     p_admin_username: p.adminUser, p_admin_password: p.adminPass,
-    p_identity_number: p.identityNumber,
-    p_addons: [...(APP.selectedAddons||[])]
+    p_identity_number: null,
+    p_addons: []
   });
   btn.disabled = false; btn.textContent = 'Doğrula ve Kaydı Tamamla';
   if(error){ errBox.textContent = error.message; return; }
