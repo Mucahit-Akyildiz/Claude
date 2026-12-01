@@ -262,6 +262,9 @@ async function refreshPackagesAdmin(admin){
                 <input id="pkg_play_${p.id}" value="${escapeAttr(p.play_product_id || '')}" placeholder="ürün kimliği (ör. peyktan_${escapeAttr(String(p.id).toLowerCase())})" style="width:240px;margin:0;" title="Play Console › Para kazanma › Abonelikler'de oluşturduğunuz abonelik ürününün kimliği">
                 <input id="pkg_playplan_${p.id}" value="${escapeAttr(p.play_base_plan || '')}" placeholder="temel plan (ör. aylik)" style="width:160px;margin:0;" title="Abonelik ürünündeki temel planın kimliği">
                 <small class="muted">Boş bırakılırsa bu paket Android uygulamasında satılmaz.</small></div>
+              <div class="pkg-play" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 8px;font-size:12px;"><span class="muted u-fw7"> App Store:</span>
+                <input id="pkg_apple_${p.id}" value="${escapeAttr(p.apple_product_id || '')}" placeholder="ürün kimliği (ör. peyktan_${escapeAttr(String(p.id).toLowerCase())})" style="width:240px;margin:0;" title="App Store Connect › Abonelikler'de oluşturduğunuz otomatik yenilenen abonelik ürününün kimliği">
+                <small class="muted">Boş bırakılırsa bu paket iPhone uygulamasında satılmaz. Tüm paketler aynı abonelik grubunda olmalı.</small></div>
               <div id="pkgFeatPanel_${p.id}" style="display:none;margin-top:10px;">
                 ${featureCheckboxesHtml('pkg_feat_'+p.id, p.features||[])}
                 ${includedAddonsHtml('pkg_inc_'+p.id, p.included_addons||[])}
@@ -392,6 +395,8 @@ async function savePackageRow(id){
   const { error: e2 } = await sb.rpc('admin_set_package_addons', { p_token: admin.session_token, p_id: id, p_addons: readIncludedAddons('pkg_inc_'+id) });
   if(e2){ alert(e2.message); return; }
   const pp = document.getElementById('pkg_play_'+id);
+  const ap = document.getElementById('pkg_apple_'+id);
+  if(ap){ const { error: e4 } = await sb.rpc('admin_set_package_apple', { p_token: admin.session_token, p_id: id, p_product: ap.value.trim() }); if(e4){ alert(e4.message); return; } }
   if(pp){ const { error: e3 } = await sb.rpc('admin_set_package_play', { p_token: admin.session_token, p_id: id, p_product: pp.value.trim().toLowerCase(), p_base_plan: (document.getElementById('pkg_playplan_'+id).value || '').trim().toLowerCase() }); if(e3){ alert(e3.message); return; } }
   showToast('Paket kaydedildi ✓');
   refreshPackagesAdmin(admin);

@@ -308,3 +308,4 @@ alter table customers add column if not exists created_by uuid, add column if no
 -- 2026-12-01: get_play_products(+_by_login) current'a purchase_token/package_id eklendi; _play_apply yükseltmede aynı bitiş tarihinde de paketi günceller (süre kısalmaz).
 -- 2026-12-01: _play_apply yeniden yazıldı: paket = geçerli Play abonelikleri içinde en yüksek fiyatlı (alt pakete geçiş dönem sonuna kadar üst paketi korur); bitiş = en geç geçerli bitiş.
 -- 2026-12-01: play_events tablosu + _play_log (service_role): Play onaylama/RTDN sonuçları ve hataları 30 gün tutulur.
+-- 2026-12-01: App Store abonelikleri: packages.apple_product_id, play_subscriptions.store ('google'/'apple', token 'apple:<originalTransactionId>'), _play_apply apple ürün kimliğini de tanır, get_play_products(+_by_login) apple_product_id + current.store döner, admin_set_package_apple, admin_list_packages apple_product_id. apple_product_id başlangıçta play_product_id ile aynı dolduruldu.

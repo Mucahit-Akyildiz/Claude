@@ -831,7 +831,7 @@ function auditTableHtml(rows){
 function storeBillingInfoHtml(){
   if(typeof PLAY !== 'undefined' && PLAY === null && typeof playLoad === 'function'){ playLoad().then(() => { const w = document.getElementById('storeBillBox'); if(w) w.outerHTML = storeBillingInfoHtml(); }); }
   const cur = typeof PLAY !== 'undefined' && PLAY && PLAY.current;
-  if(cur && /ACTIVE|GRACE/.test(cur.state || '') && cur.auto_renewing) return '<div id="storeBillBox" class="play-bill"><span class="sub-soon">✅ Google Play ile her ay otomatik yenileniyor</span><small class="muted">İptal ya da paket değişikliği: Android cihazınızda Play Store › Ödemeler ve abonelikler</small></div>';
+  if(cur && /ACTIVE|GRACE/.test(cur.state || '') && cur.auto_renewing) return '<div id="storeBillBox" class="play-bill"><span class="sub-soon">✅ ' + storeName(cur.store || 'google') + ' ile her ay otomatik yenileniyor</span><small class="muted">İptal ya da paket değişikliği: aboneliği başlattığınız ' + (cur.store === 'apple' ? 'iPhone' : 'Android') + ' cihazında, Peyktan › Ayarlar › Abonelik</small></div>';
   return `<div id="storeBillBox" class="play-bill"><a class="u-accent" href="https://play.google.com/store/apps/details?id=com.peyktan.app" target="_blank" rel="noopener" style="font-weight:700;">▶ Google Play'de Peyktan</a>
-    <small class="muted">Aboneliğinizi Peyktan Android uygulamasından (Ayarlar › Abonelik) Google Play ile başlatın. Abonelik işletmenizin tüm cihazlarında geçerlidir.</small></div>`;
+    <small class="muted">Aboneliğinizi Peyktan mobil uygulamasından (${storeWhereText()} › Ayarlar › Abonelik) başlatın. Abonelik işletmenizin tüm cihazlarında geçerlidir.</small></div>`;
 }

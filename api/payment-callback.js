@@ -39,8 +39,10 @@ function iyzicoAuthHeaders(uriPath, body) {
 
 // Google Play abonelikleri de bu fonksiyon üzerinden (Vercel 12 fonksiyon sınırı): ?play=1 / ?rtdn=1 → api/_play.js
 const playHandler = require('./_play');
+const appleHandler = require('./_apple');
 module.exports = async function handler(req, res) {
   if (req.query && (req.query.play || req.query.rtdn)) return playHandler(req, res);
+  if (req.query && (req.query.apple || req.query.asn)) return appleHandler(req, res);
   const loginUrl = process.env.APP_LOGIN_URL || '/';
   const token = req.method === 'POST' ? (req.body || {}).token : req.query.token;
   if (!IYZICO_BASE_URL) {

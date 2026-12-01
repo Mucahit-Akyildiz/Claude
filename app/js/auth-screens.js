@@ -354,17 +354,17 @@ function renderExpiredScreen(app){
   const form = `<input id="exCode" placeholder="İşletme kodu" autocapitalize="none" value="${escapeAttr(prefill.code||'')}">
       <input id="exUser" placeholder="Yönetici kullanıcı adı" autocapitalize="none" value="${escapeAttr(prefill.username||'')}">
       <div class="pw-field-wrap"><input id="exPass" type="password" placeholder="Yönetici şifresi"><button type="button" class="pw-eye-btn" title="Şifreyi göster/gizle" ${act('togglePassVisible', 'exPass', '$this')}>👁️</button></div>
-      <button ${act('playExpiredLoad')}>▶ Google Play ile Abone Ol</button>
+      <button ${act('playExpiredLoad')}>▶ ${storeName()} ile Abone Ol</button>
       <div id="exPlayBox" style="margin-top:10px;"></div>`;
   app.innerHTML = `
     <div class="center-wrap"><div>
     <div class="auth-brand"><img src="/assets/images/logo.webp" alt="Peyktan" class="auth-brand-logo"><span class="name">Peyktan</span></div>
     <div class="box">
       <h1>⏰ Deneme Süreniz / Aboneliğiniz Sona Erdi</h1>
-      ${android ? `<p class="muted">Devam etmek için yönetici bilgilerinizle giriş yapıp Google Play üzerinden abone olun. Abonelik işletmenizin tüm cihazlarında geçerlidir.</p>${form}`
-        : `<p class="muted">Aboneliği başlatmak için Peyktan'ı <b>Android telefon ya da tabletinizden</b> açın ve yönetici hesabınızla "Google Play ile Abone Ol"a dokunun. Abonelik başlayınca bu cihaz da kendiliğinden açılır.</p>
+      ${android ? `<p class="muted">Devam etmek için yönetici bilgilerinizle giriş yapıp ${storeName()} üzerinden abone olun. Abonelik işletmenizin tüm cihazlarında geçerlidir.</p>${form}`
+        : `<p class="muted">Aboneliği başlatmak için Peyktan'ı <b>${storeWhereText()} uygulamasından</b> açın ve yönetici hesabınızla "Abone Ol"a dokunun. Abonelik başlayınca bu cihaz da kendiliğinden açılır.</p>
            <a href="https://play.google.com/store/apps/details?id=com.peyktan.app" target="_blank" rel="noopener" class="u-accent" style="display:block;text-align:center;margin-top:12px;font-weight:700;">▶ Google Play'de Peyktan</a>
-           <p class="muted" style="font-size:12.5px;margin-top:12px;">Android cihazınız yoksa bizimle iletişime geçin: support@peyktan.com</p>`}
+           <p class="muted" style="font-size:12.5px;margin-top:12px;">Bu cihazlardan biri yoksa bizimle iletişime geçin: support@peyktan.com</p>`}
       <div class="error" id="exErr"></div>
       <p class="muted" style="text-align:center;margin-top:16px;font-size:13px;">
         <a href="#" class="u-accent" ${act('setAuthScreen','login')}>← Girişe Dön</a>
@@ -522,7 +522,7 @@ function renderSignupScreen(app){
           <span><a href="/sozlesme/" target="_blank" rel="noopener" class="u-accent">Kullanım Sözleşmesi</a>'ni ve <a href="/gizlilik/" target="_blank" rel="noopener" class="u-accent">Gizlilik Politikası / KVKK Aydınlatma Metni</a>'ni okudum, kabul ediyorum.</span>
         </label>
         <button style="margin-top:16px;" ${act('doStartSignup')} id="signupBtn">🎁 7 Gün Ücretsiz Başla</button>
-        <p class="muted" style="text-align:center;font-size:11.5px;margin-top:6px;">Kart bilgisi istenmez. 7 gün sonunda devam etmek isterseniz Peyktan Android uygulamasından Google Play ile aylık abone olursunuz; istediğiniz zaman iptal edebilirsiniz.</p>
+        <p class="muted" style="text-align:center;font-size:11.5px;margin-top:6px;">Kart bilgisi istenmez. 7 gün sonunda devam etmek isterseniz Peyktan mobil uygulamasından (${storeWhereText()}) aylık abone olursunuz; istediğiniz zaman iptal edebilirsiniz.</p>
       </div>
       <div id="signupStep2" style="display:none;">
         <p class="u-tc muted" id="otpInfo"></p>
