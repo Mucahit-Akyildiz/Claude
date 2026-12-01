@@ -64,6 +64,7 @@ async function renderCrmView(main, session){
             ${custom ? `<span class="pchip" title="${escapeAttr(customerLoyaltySummary(c))}">⭐ Özel sadakat</span>` : ''}
             ${(c.group_ids || []).map(gid => { const g = (APP.crmGroups || []).find(x => x.id === gid); return g ? `<span class="cg-chip" style="--gc:${escapeAttr(g.color || 'var(--accent)')}">${escapeHtml((g.icon ? g.icon + ' ' : '') + g.name)}</span>` : ''; }).join('')}
             ${c.sms_opt_out ? '<span class="pchip warn" title="Bu müşteriye SMS gönderilmez">📵 SMS istemiyor</span>' : ''}
+            ${c.marketing_consent ? '<span class="pchip" title="Kampanya mesajı için yazılı (elektronik) onay verdi">✅ Kampanya onayı</span>' : ''}
           </div>
           ${c.notes ? `<div class="rv-note">📝 ${escapeHtml(c.notes)}</div>` : ''}
           <div class="pcard-acts"><button type="button" class="pc-btn pc-edit" style="margin-left:0;" ${act('editCustomer', c.id)}>✏️ Düzenle</button><button type="button" class="pc-btn rv-del" style="margin-left:auto;" ${act('removeCustomer', c.id)}>🗑 Sil</button></div>
@@ -78,6 +79,7 @@ async function renderCrmView(main, session){
           <div class="field-group"><label>🎂 Doğum Günü</label><input id="crm_birthday" type="date"></div>
           <div class="field-group"><label>Not</label><input id="crm_notes" placeholder="opsiyonel"></div>
           <div class="field-group wide"><label>🏷️ Gruplar <button type="button" class="xl-link" ${act('openCustomerGroups')}>Grupları yönet</button></label><div id="crm_groups" class="cg-pick"></div></div>
+          <div class="field-group wide" id="crm_consent"></div>
           <label class="field-group wide cg-optout"><span class="oo-switch"><input type="checkbox" id="crm_sms_opt_out"><span class="oo-track"><span class="oo-thumb"></span></span></span><span><b>📵 SMS istemiyor</b><small class="muted">Açıksa bu müşteriye SMS gitmez. Hangi türlerin yine de gideceğini Ayarlar › Entegrasyonlar › SMS › 📵 SMS istemeyenler'den seçebilirsiniz. E-posta etkilenmez.</small></span></label>
           <div class="field-group wide"><label>📍 Adres</label><textarea id="crm_address" name="street-address" autocomplete="street-address" rows="2" placeholder="örn. Atatürk Cad. No:12 D:4 — paket siparişte otomatik dolar" style="resize:vertical;min-height:44px;"></textarea></div>
         </div>
@@ -179,6 +181,7 @@ function newCustomer(){
   ['crm_edit_id','crm_name','crm_phone','crm_email','crm_notes','crm_birthday','crm_address','crm_spp','crm_pv','crm_bdp'].forEach(k => { const e = document.getElementById(k); if(e) e.value = ''; });
   const b = document.getElementById('crmLoyaltyBox'); if(b) b.open = false;
   APP.crmSelGroups = []; crmDrawGroupPick(); { const o = document.getElementById('crm_sms_opt_out'); if(o) o.checked = false; }
+  crmDrawConsent(null);
   document.getElementById('crmSheetTitle').textContent = 'Yeni Müşteri';
   { const a = document.getElementById('crm_audit'); if(a) a.hidden = true; }
   openSheet('crmSheet');
@@ -197,6 +200,7 @@ function editCustomer(id){
   document.getElementById('crm_bdp').value = c.birthday_discount_percent ?? '';
   document.getElementById('crmLoyaltyBox').open = (c.spend_per_point!=null || c.point_value!=null || c.birthday_discount_percent!=null);
   APP.crmSelGroups = (c.group_ids || []).slice(); crmDrawGroupPick(); document.getElementById('crm_sms_opt_out').checked = !!c.sms_opt_out;
+  crmDrawConsent(c);
   document.getElementById('crmSheetTitle').textContent = 'Müşteriyi Düzenle';
   // Kaydeden ve son değiştiren personel
   const au = document.getElementById('crm_audit'), d = (x) => x ? new Date(x).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
@@ -604,6 +608,7 @@ function drawWinback(){
   const ago = t => t ? Math.round((Date.now() - new Date(t)) / 864e5) + ' gün önce' : '—';
   bg.innerHTML = `<div class="box wb-modal"><div class="u-row-sb"><h2 class="u-m0">📣 Kampanya & Geri Kazanım</h2><span class="u-xclose" ${act('removeEl','wbBg')}>✕</span></div>
     <p class="muted" style="font-size:13px;text-align:left;">Kime göndereceğinizi seçin: <b>tüm müşteriler</b> ya da <b>son gelenler</b> (kampanya, yeni menü, duyuru) veya <b>bir süredir gelmeyenler</b> (geri kazanım). ${camp ? 'Aynı müşteriye 24 saat içinde ikinci mesaj gönderilmez.' : 'Geri kazanımda aynı müşteriye 14 gün içinde ikinci mesaj gönderilmez.'}</p>
+    <p class="wb-consent-note" style="font-size:12.5px;text-align:left;margin:0 0 10px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent);">📩 Kampanya mesajları yalnızca <b>yazılı (elektronik) onay veren</b> müşterilere gider: bu listede <b>${rows.filter(r => r.marketing_consent).length}</b> / ${rows.length}. Onayı olmayanlardan, müşteri kartındaki <b>"Onay iste"</b> ile onay alabilirsiniz. Her mesajın sonuna otomatik olarak "Abonelikten çık" bağlantısı eklenir.</p>
     <div class="wb-cards">${card('all', 0, '👥 Tüm müşteriler', b.all, 'var(--accent)')}${card('a', -1, 'Son 30 günde geldi', b.active, 'var(--green,#22c55e)')}${card('3', 30, '30–60 gündür yok', b.d30, '#f59e0b')}${card('6', 60, '60–90 gündür yok', b.d60, '#f97316')}${card('9', 90, '90+ gündür yok', b.d90, 'var(--red,#ef4444)')}</div>
     ${(APP.crmGroups || []).length ? `<div class="cg-bar wb-groups"><small>🏷️ Grup:</small><button type="button" class="cg-f ${!W.group ? 'on' : ''}" ${act('wbGroup', '')}>Hepsi</button>${APP.crmGroups.map(g => `<button type="button" class="cg-f ${W.group === g.id ? 'on' : ''}" style="--gc:${escapeAttr(g.color || 'var(--accent)')}" ${act('wbGroup', g.id)}>${escapeHtml((g.icon ? g.icon + ' ' : '') + g.name)} <span>${g.count}</span></button>`).join('')}</div>` : ''}
     <p class="wb-stat">📨 Son 90 günde <b>${d.contacted || 0}</b> müşteriye ulaşıldı, bunlardan <b>${d.returned || 0}</b> tanesi geri geldi${d.contacted ? ' (%' + Math.round((d.returned || 0) / d.contacted * 100) + ')' : ''}.</p>
@@ -723,3 +728,36 @@ function crmLoyFormHtml(){
 }
 
 function crmGoSettings(){ APP.settingsTab = 'customers'; goToView('settings'); }
+
+/* Kampanya (ticari ileti) onayı: sözlü onay geçerli sayılmaz. Müşteri onayı kendi telefonunda,
+   bağlantıyı açıp "Onaylıyorum"a basarak verir (QR ile kasada ya da SMS ile). Tarih/saat/cihaz kayda geçer. */
+function crmDrawConsent(c){
+  const el = document.getElementById('crm_consent'); if(!el) return;
+  if(!c){ el.innerHTML = '<label>📩 Kampanya onayı</label><small class="muted">Müşteriyi kaydettikten sonra onay isteyebilirsiniz. Kampanya mesajları yalnızca onay verenlere gider.</small>'; return; }
+  const when = c.consent_at ? new Date(c.consent_at).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  el.innerHTML = `<label>📩 Kampanya onayı</label>
+    <div class="u-mbb10">${c.marketing_consent ? `✅ <b>Onay verdi</b>${when ? ' · ' + when : ''}` : (c.consent_source === 'link_withdraw' ? `🚫 <b>Onayını geri aldı</b>${when ? ' · ' + when : ''}` : '⚪ <b>Onay yok</b> · bu müşteriye kampanya mesajı gitmez')}</div>
+    ${c.marketing_consent ? '' : `<div style="display:flex;gap:8px;flex-wrap:wrap;"><button type="button" class="sbtn-sec" ${act('crmConsentQr', c.id)}>📱 Onay iste (QR göster)</button>${c.phone ? `<button type="button" class="sbtn-sec" ${act('crmConsentSms', c.id)}>✉️ Onay iste (SMS gönder)</button>` : ''}</div>
+    <small class="muted">Sözlü onay geçerli değildir. Müşteri bağlantıyı kendi telefonunda açıp "Onaylıyorum"a basmalı.</small>`}`;
+}
+async function crmConsentQr(id){
+  const { data, error } = await sb.rpc('request_customer_consent', { p_token: getSession().session_token, p_customer: id, p_send_sms: false });
+  if(error){ uiAlert(error.message); return; }
+  const bg = document.createElement('div'); bg.className = 'dg-bg'; bg.style.zIndex = 3000;
+  bg.innerHTML = `<div class="dg-card uc-card" style="max-width:360px;text-align:center;"><div class="uc-msg"><p><b>📱 Müşteriye okutun</b></p>
+    <p class="muted u-fs12">Müşteri kendi telefonunun kamerasıyla okutup açılan sayfada "Onaylıyorum"a basmalı.</p></div>
+    ${qrImgTag(data.link, 240, 'style="margin:0 auto 12px;display:block;background:#fff;padding:8px;border-radius:12px;"')}
+    <button type="button" data-close="1">Tamam</button></div>`;
+  bg.addEventListener('click', e => { if(e.target === bg || e.target.closest('[data-close]')){ bg.remove(); crmReloadOne(id); } });
+  document.body.appendChild(bg); hydrateQrImages(bg);
+}
+async function crmConsentSms(id){
+  if(!(await uiConfirm('Müşteriye onay bağlantısı SMS ile gönderilsin mi? (aynı müşteriye 30 günde bir gönderilebilir)'))) return;
+  const { error } = await sb.rpc('request_customer_consent', { p_token: getSession().session_token, p_customer: id, p_send_sms: true });
+  if(error){ uiAlert(error.message); return; }
+  showToast('✉️ Onay bağlantısı gönderildi · müşteri onaylayınca burada görünür');
+}
+async function crmReloadOne(id){
+  const { data } = await sb.rpc('list_customers', { p_token: getSession().session_token, p_search: null });
+  if(Array.isArray(data)){ APP.crmRows = data; const c = data.find(x => x.id === id); if(c) crmDrawConsent(c); }
+}
