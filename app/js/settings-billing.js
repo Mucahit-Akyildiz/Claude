@@ -337,7 +337,7 @@ function renderSubscriptionPanel(lic){
     color = expired ? 'var(--red)' : (soon ? 'var(--accent)' : 'var(--green)');
     ringVal = Math.max(0, Math.min(1, daysLeft / 30)); ringBig = expired ? '0' : daysLeft; ringSmall = 'gün';
     icon = expired ? '⛔ ' : soon ? '⚠️ ' : '✅ ';
-    statusText = expired ? 'Süreniz doldu — devam etmek için ödeme yapın.' : (daysLeft + ' gün kaldı (bitiş: ' + expires.toLocaleDateString('tr-TR') + ')');
+    statusText = expired ? 'Süreniz doldu — devam etmek için abone olun.' : (daysLeft + ' gün kaldı (bitiş: ' + expires.toLocaleDateString('tr-TR') + ')');
   }
   return `
     <div class="sub-hero" style="--hc:${color};">
@@ -345,15 +345,12 @@ function renderSubscriptionPanel(lic){
         <div><b>${ringBig}</b><small>${ringSmall}</small></div></div>
       <div class="sub-info">
         <small class="muted">Mevcut paket</small>
-        <h3>${escapeHtml(lic.package_id)}</h3>
+        <h3>${escapeHtml(pkgName(lic.package_id))}</h3>
         <div class="sub-status">${icon}${statusText}</div>
         <div class="sub-users"><div class="pcard-mbar"><i style="width:${up}%;background:${up>=90?'var(--c3)':'var(--c1)'};"></i></div><small>👥 ${used} / ${max} kullanıcı</small></div>
       </div>
       <div class="sub-cta">
-        <button type="button" class="ghost-btn pkg-change-btn" ${act('openPackagePicker')}>📦 Paketi değiştir / yükselt</button>
-        ${billingCycleSelectorHtml()}
-        ${perpetual ? '<span class="sub-soon">♾️ Yenileme gerekmez</span>' : (typeof playAvailable === 'function' && playAvailable()) ? playBillingHtml(lic) : `<button id="renewBtn" disabled title="Kartla ödeme yakında açılacak">💳 Kredi Kartı ile Öde</button>
-        <span class="sub-soon">🔜 Kart ile ödeme yakında</span>`}
+        ${perpetual ? '<span class="sub-soon">♾️ Yenileme gerekmez</span>' : (typeof playAvailable === 'function' && playAvailable()) ? playBillingHtml(lic) : storeBillingInfoHtml()}
       </div>
       <div class="error" id="renewErr" style="grid-column:1/-1;text-align:left;"></div>
     </div>`;
@@ -422,30 +419,13 @@ async function startRenewal(){
    Bildirimleri) onaylayınca abonelik otomatik 30 gün uzar. ---- */
 function renderBillingSettings(el, session){
   const lic = APP.config.license;
-  // Google Play, uygulama içinde Play Billing dışı dijital abonelik satışını
-  // yasaklıyor - native uygulamada ödeme/havale ekranı gösterilmez, sadece
-  // abonelik durumu bilgisi kalır (web'de akış aynen devam eder).
-  // Android uygulamasında ödeme yalnızca Google Play Billing ile (Play politikası).
-  if(isNativeApp()){
-    const pkgName = lic && ((typeof PACKAGES_BY_ID !== 'undefined' && PACKAGES_BY_ID[lic.package_id] || {}).name || lic.package_id);
-    const play = typeof playAvailable === 'function' && playAvailable();
-    el.innerHTML = `<div class="u-mwn box">
-      <h2>💳 Abonelik</h2>
-      ${lic ? `<p>Paket: <b>${escapeHtml(pkgName || '')}</b> · Bitiş: <b>${lic.expires_at ? new Date(lic.expires_at).toLocaleDateString('tr-TR') : 'Süresiz'}</b></p>` : ''}
-      ${play ? playBillingHtml(lic) : '<p class="muted">Aboneliği Play Store\'dan indirdiğiniz Peyktan Android uygulamasından başlatabilirsiniz.</p>'}
-    </div>`;
-    return;
-  }
+  // Abonelik yalnızca uygulama mağazası üzerinden (Google Play; ileride App Store): Android'de abone ol düğmesi,
+  // web / masaüstünde mağazaya yönlendirme ve (varsa) Google Play abonelik durumu. Kart/havale ile ödeme yok.
+  if(!APP.packageList) sb.rpc('list_packages').then(({ data }) => { APP.packageList = data || []; const b = billingBox(); if(b && lic) renderBillingSettings(b, session); });
   el.innerHTML = `<div class="u-mwn box">
-    <h2>💳 Abonelik ve Ödemeler</h2>
+    <h2>💳 Abonelik</h2>
     ${lic ? renderSubscriptionPanel(lic) : '<p class="muted">Abonelik bilgisi bulunamadı.</p>'}
-    <div class="bill-grid">
-      <div id="billingIdentityBox">${renderBillingIdentityBox(lic)}</div>
-      <div id="billingAddressBox">${renderBillingAddressBox(lic)}</div>
-    </div>
-    <div id="bankTransferBox"><p class="muted">Yükleniyor…</p></div>
   </div>`;
-  loadBankTransferStatus(session);
 }
 function renderBillingAddressBox(lic){
   const has = lic && lic.billing_address && lic.billing_city;
@@ -845,4 +825,13 @@ function auditTableHtml(rows){
       <td>${r.entity==='orders' && r.action==='update' ? 'İptal edildi' : (AUDIT_ACTIONS[r.action] || r.action)}</td>
       <td class="u-fs125">${changes(r.changes)}</td></tr>`).join('') || '<tr><td colspan="5" class="u-tc muted">Henüz kayıt yok.</td></tr>'}
     </tbody></table></div>`;
+}
+
+// Web / masaüstü / iPhone: abonelik mağaza üzerinden yapılır. Google Play'de aktif abonelik varsa durumu gösterilir.
+function storeBillingInfoHtml(){
+  if(typeof PLAY !== 'undefined' && PLAY === null && typeof playLoad === 'function'){ playLoad().then(() => { const w = document.getElementById('storeBillBox'); if(w) w.outerHTML = storeBillingInfoHtml(); }); }
+  const cur = typeof PLAY !== 'undefined' && PLAY && PLAY.current;
+  if(cur && /ACTIVE|GRACE/.test(cur.state || '') && cur.auto_renewing) return '<div id="storeBillBox" class="play-bill"><span class="sub-soon">✅ Google Play ile her ay otomatik yenileniyor</span><small class="muted">İptal ya da paket değişikliği: Android cihazınızda Play Store › Ödemeler ve abonelikler</small></div>';
+  return `<div id="storeBillBox" class="play-bill"><a class="u-accent" href="https://play.google.com/store/apps/details?id=com.peyktan.app" target="_blank" rel="noopener" style="font-weight:700;">▶ Google Play'de Peyktan</a>
+    <small class="muted">Aboneliğinizi Peyktan Android uygulamasından (Ayarlar › Abonelik) Google Play ile başlatın. Abonelik işletmenizin tüm cihazlarında geçerlidir.</small></div>`;
 }
