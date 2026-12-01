@@ -63,7 +63,7 @@ module.exports = async function playHandler(req, res) {
   try {
     if (req.query.rtdn) {
       // Google Pub/Sub push: gizli parametre doğrulanır; mesajdaki token Google'dan yeniden okunur.
-      if (!process.env.PLAY_RTDN_SECRET || req.query.k !== process.env.PLAY_RTDN_SECRET) { res.status(403).json({ error: 'Yetkisiz' }); return; }
+      if (!process.env.PLAY_RTDN_SECRET || req.query.k !== process.env.PLAY_RTDN_SECRET) { await plog(sb, 'rtdn_auth', '', false, 'gizli kelime uyuşmadı: gelen ' + String(req.query.k || '').length + ' karakter, beklenen ' + String(process.env.PLAY_RTDN_SECRET || '').length + ' karakter'); res.status(403).json({ error: 'Yetkisiz' }); return; }
       let msg = {}; try { msg = JSON.parse(Buffer.from(((body.message || {}).data) || '', 'base64').toString('utf8') || '{}'); } catch (e) { msg = {}; }
       const n = msg.subscriptionNotification;
       await plog(sb, 'rtdn', n && n.purchaseToken, true, JSON.stringify(n || msg.testNotification || {}).slice(0, 300));
