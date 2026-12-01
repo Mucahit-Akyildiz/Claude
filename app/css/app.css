@@ -2355,7 +2355,7 @@ input.sw:checked{background:var(--c1);} input.sw:checked::after{transform:transl
   .pp-step button,.pp-plus{width:28px!important;height:28px}
 }
 /* Uygulama içi onay penceresi */
-.uc-card .uc-msg{margin:6px 0 18px;font-size:13.5px;color:var(--muted)}
+.uc-card .uc-msg{margin:6px 0 18px;font-size:13.5px;color:var(--muted);overflow-wrap:anywhere}
 .uc-card .uc-msg p{margin:4px 0}
 .uc-li{display:flex;align-items:center;gap:8px;text-align:left;margin:4px auto;max-width:300px;padding:7px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--border);color:var(--text);font-weight:600}
 .uc-li::before{content:'✕';color:#ef4444;font-weight:800}
