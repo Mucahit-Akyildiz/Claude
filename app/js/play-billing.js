@@ -5,13 +5,25 @@
 let PLAY = null, PLAY_CRED = null;
 function playPlugin(){ const C = window.Capacitor; return C && C.getPlatform && C.getPlatform() === 'android' && C.Plugins && C.Plugins.NativePurchases; }
 function playAvailable(){ return !!playPlugin(); }
+// Telefondaki Google Play aboneliklerini sunucuya yeniden bildirir (ilk doğrulama yarıda kaldıysa kurtarır).
+let PLAY_SYNCED = false;
+async function playSyncOwned(){
+  const NP = playPlugin(), ses = getSession(); if(!NP || !ses || PLAY_SYNCED) return false; PLAY_SYNCED = true;
+  let list = [];
+  try{ const r = await NP.getPurchases({ productType: 'subs' }); list = (r && r.purchases) || []; }catch(e){ return false; }
+  let ok = false;
+  for(const t of list){ const tok = t.purchaseToken || t.transactionId; if(!tok) continue;
+    try{ const r = await fetch('/api/payment-callback?play=1', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: ses.session_token, purchaseToken: tok }) }); if(r.ok) ok = true; }catch(e){} }
+  return ok;
+}
 async function playLoad(){
   try{ const { data } = await sb.rpc('get_play_products', { p_token: getSession().session_token }); PLAY = data || {}; }catch(e){ PLAY = {}; }
   return PLAY;
 }
 // Abonelik kartındaki ödeme alanı (Android'de kart butonu yerine).
 function playBillingHtml(lic){
-  if(!PLAY){ playLoad().then(() => { const w = document.getElementById('playBillBox'); if(w) w.outerHTML = playBillingHtml(lic); }); return '<div id="playBillBox" class="play-bill"><span class="sub-soon">Google Play yükleniyor…</span></div>'; }
+  if(!PLAY){ playLoad().then(async () => { const live0 = PLAY.current && /ACTIVE|GRACE/.test(PLAY.current.state || '');
+      if(!live0 && await playSyncOwned()){ await playLoad(); try{ await refreshConfigKeepDraft(getSession()); }catch(e){} if(typeof renderSettingsContent === 'function'){ renderSettingsContent(getSession()); return; } } const w = document.getElementById('playBillBox'); if(w) w.outerHTML = playBillingHtml(lic); }); return '<div id="playBillBox" class="play-bill"><span class="sub-soon">Google Play yükleniyor…</span></div>'; }
   const cur = PLAY.current, prods = PLAY.products || [], mine = prods.find(p => p.package_id === (lic && lic.package_id)) || prods[0];
   const live = cur && /ACTIVE|GRACE/.test(cur.state || '') && cur.auto_renewing;
   if(live){
