@@ -307,3 +307,4 @@ alter table customers add column if not exists created_by uuid, add column if no
 -- 2026-11-30: packages.play_product_id/play_base_plan dolduruldu (peyktan_baslangic/standart/profesyonel/kurumsal, aylik).
 -- 2026-12-01: get_play_products(+_by_login) current'a purchase_token/package_id eklendi; _play_apply yükseltmede aynı bitiş tarihinde de paketi günceller (süre kısalmaz).
 -- 2026-12-01: _play_apply yeniden yazıldı: paket = geçerli Play abonelikleri içinde en yüksek fiyatlı (alt pakete geçiş dönem sonuna kadar üst paketi korur); bitiş = en geç geçerli bitiş.
+-- 2026-12-01: play_events tablosu + _play_log (service_role): Play onaylama/RTDN sonuçları ve hataları 30 gün tutulur.
