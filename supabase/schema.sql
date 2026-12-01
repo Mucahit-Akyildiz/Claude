@@ -9146,6 +9146,25 @@ end $$;
 
 
 --
+-- Name: get_play_products_by_login(text, text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.get_play_products_by_login(p_code text, p_username text, p_password text) RETURNS json
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare v record; begin
+  select * into v from verify_restaurant_credentials(p_code, p_username, p_password) limit 1;
+  if v.restaurant_id is null then raise exception 'İşletme kodu, kullanıcı adı veya şifre hatalı (yönetici hesabı gerekir)'; end if;
+  return json_build_object('restaurant_id', v.restaurant_id, 'package_id', v.package_id,
+    'products', coalesce((select json_agg(json_build_object('package_id', id, 'name', name, 'product_id', play_product_id, 'base_plan', coalesce(play_base_plan,'aylik'), 'price', price) order by sort_order)
+      from packages where active and play_product_id is not null), '[]'::json),
+    'current', (select json_build_object('product_id', product_id, 'state', state, 'expires_at', expires_at, 'auto_renewing', auto_renewing)
+      from play_subscriptions where restaurant_id = v.restaurant_id order by updated_at desc limit 1));
+end $$;
+
+
+--
 -- Name: get_print_job_status(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
