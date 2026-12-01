@@ -608,7 +608,8 @@ function drawWinback(){
   const ago = t => t ? Math.round((Date.now() - new Date(t)) / 864e5) + ' gün önce' : '—';
   bg.innerHTML = `<div class="box wb-modal"><div class="u-row-sb"><h2 class="u-m0">📣 Kampanya & Geri Kazanım</h2><span class="u-xclose" ${act('removeEl','wbBg')}>✕</span></div>
     <p class="muted" style="font-size:13px;text-align:left;">Kime göndereceğinizi seçin: <b>tüm müşteriler</b> ya da <b>son gelenler</b> (kampanya, yeni menü, duyuru) veya <b>bir süredir gelmeyenler</b> (geri kazanım). ${camp ? 'Aynı müşteriye 24 saat içinde ikinci mesaj gönderilmez.' : 'Geri kazanımda aynı müşteriye 14 gün içinde ikinci mesaj gönderilmez.'}</p>
-    <p class="wb-consent-note" style="font-size:12.5px;text-align:left;margin:0 0 10px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent);">📩 Kampanya mesajları yalnızca <b>yazılı (elektronik) onay veren</b> müşterilere gider: bu listede <b>${rows.filter(r => r.marketing_consent).length}</b> / ${rows.length}. Onayı olmayanlardan, müşteri kartındaki <b>"Onay iste"</b> ile onay alabilirsiniz. Her mesajın sonuna otomatik olarak "Abonelikten çık" bağlantısı eklenir.</p>
+    <p class="wb-consent-note" style="font-size:12.5px;text-align:left;margin:0 0 10px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent);">📩 Kampanya mesajları yalnızca <b>yazılı (elektronik) onay veren</b> müşterilere gider: bu listede <b>${rows.filter(r => r.marketing_consent).length}</b> / ${rows.length}. Onayı olmayanlardan, müşteri kartındaki <b>"Onay iste"</b> ile ya da aşağıdaki düğmeyle toplu olarak onay isteyebilirsiniz. Her mesajın sonuna otomatik olarak "Abonelikten çık" bağlantısı eklenir.
+      <button type="button" class="sbtn-sec" style="margin-top:8px;" ${act('wbBulkConsent')}>📩 Onayı olmayanlara onay SMS'i gönder</button></p>
     <div class="wb-cards">${card('all', 0, '👥 Tüm müşteriler', b.all, 'var(--accent)')}${card('a', -1, 'Son 30 günde geldi', b.active, 'var(--green,#22c55e)')}${card('3', 30, '30–60 gündür yok', b.d30, '#f59e0b')}${card('6', 60, '60–90 gündür yok', b.d60, '#f97316')}${card('9', 90, '90+ gündür yok', b.d90, 'var(--red,#ef4444)')}</div>
     ${(APP.crmGroups || []).length ? `<div class="cg-bar wb-groups"><small>🏷️ Grup:</small><button type="button" class="cg-f ${!W.group ? 'on' : ''}" ${act('wbGroup', '')}>Hepsi</button>${APP.crmGroups.map(g => `<button type="button" class="cg-f ${W.group === g.id ? 'on' : ''}" style="--gc:${escapeAttr(g.color || 'var(--accent)')}" ${act('wbGroup', g.id)}>${escapeHtml((g.icon ? g.icon + ' ' : '') + g.name)} <span>${g.count}</span></button>`).join('')}</div>` : ''}
     <p class="wb-stat">📨 Son 90 günde <b>${d.contacted || 0}</b> müşteriye ulaşıldı, bunlardan <b>${d.returned || 0}</b> tanesi geri geldi${d.contacted ? ' (%' + Math.round((d.returned || 0) / d.contacted * 100) + ')' : ''}.</p>
@@ -760,4 +761,19 @@ async function crmConsentSms(id){
 async function crmReloadOne(id){
   const { data } = await sb.rpc('list_customers', { p_token: getSession().session_token, p_search: null });
   if(Array.isArray(data)){ APP.crmRows = data; const c = data.find(x => x.id === id); if(c) crmDrawConsent(c); }
+}
+
+/* Toplu onay isteği: onayı olmayan, SMS'i engellenmemiş ve daha önce onay SMS'i almamış müşterilere
+   (her müşteriye bir kez) yalnızca onay bağlantısı içeren SMS gönderilir. Günde en fazla 400. */
+async function wbBulkConsent(){
+  const tok = getSession().session_token;
+  const { data, error } = await sb.rpc('request_bulk_consent', { p_token: tok, p_send: false });
+  if(error){ uiAlert(error.message); return; }
+  if(!data.sms_enabled){ uiAlert('SMS gönderimi kapalı. Önce Ayarlar › Entegrasyonlar › SMS bölümünden SMS hesabınızı bağlayın.'); return; }
+  if(!data.eligible){ uiAlert('Onay SMS\'i gönderilecek müşteri yok. Onayı olmayan herkese daha önce gönderilmiş ya da telefonları kayıtlı değil.'); return; }
+  const n = data.eligible, now = Math.min(n, 400);
+  if(!(await uiConfirm(`${n} müşteriye onay SMS'i gönderilsin mi?${n > 400 ? ` (Günlük sınır nedeniyle şimdi ${now} kişiye gider, kalanlar için yarın tekrar basın.)` : ''}\n\nMesaj yalnızca onay bağlantısı içerir, kampanya içermez:\n"${(APP.config && APP.config.restaurant_name) || 'İşletmeniz'}: Kampanya ve indirimlerden SMS ile haberdar olmak isterseniz onaylayın: (bağlantı)"\n\nHer müşteriye yalnızca bir kez gönderilir. SMS ücreti SMS hesabınızdan düşer.`))) return;
+  const r = await withLoadingOverlay(sb.rpc('request_bulk_consent', { p_token: tok, p_send: true }));
+  if(r.error){ uiAlert(r.error.message); return; }
+  showToast(`📩 ${r.data.sent} müşteriye onay SMS'i gönderildi${r.data.remaining ? ` · ${r.data.remaining} kişi kaldı (yarın tekrar basın)` : ''}`);
 }
