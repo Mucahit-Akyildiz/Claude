@@ -8,10 +8,10 @@ const STATE = { info: null, day: null, time: '', party: 2 };
    istek işletmenin Rezervasyonlar ekranına "onay bekliyor" olarak düşer. */
 const LANGS = [{ code:'tr', label:'TR' }, { code:'en', label:'EN' }];
 const I18N = {
-  tr: { title:'Online Rezervasyon', invalidTitle:'Geçersiz Bağlantı', invalidMsg:'Bu sayfaya işletmenin paylaştığı rezervasyon linkiyle ulaşmalısınız.', closedTitle:'Online rezervasyon kapalı', closedMsg:'Bu işletme şu anda online rezervasyon almıyor. Lütfen telefonla iletişime geçin.', errorTitle:'Sayfa yüklenemedi', errorMsg:'Bir hata oluştu, lütfen daha sonra tekrar deneyin.',
+  tr: { mktConsent:'Kampanya ve indirimlerden SMS ile haberdar olmak istiyorum (onay bağlantısı telefonunuza gelir).', kvkkNote:'Bilgileriniz siparişiniz/rezervasyonunuz için kullanılır. ', kvkkLink:'Aydınlatma metni', title:'Online Rezervasyon', invalidTitle:'Geçersiz Bağlantı', invalidMsg:'Bu sayfaya işletmenin paylaştığı rezervasyon linkiyle ulaşmalısınız.', closedTitle:'Online rezervasyon kapalı', closedMsg:'Bu işletme şu anda online rezervasyon almıyor. Lütfen telefonla iletişime geçin.', errorTitle:'Sayfa yüklenemedi', errorMsg:'Bir hata oluştu, lütfen daha sonra tekrar deneyin.',
     day:'📅 Gün', otherDate:'Takvimden tarih seç', time:'🕐 Saat', hours:'Rezervasyon saatleri', party:'👥 Kişi sayısı', you:'👤 Bilgileriniz', name:'Adınız Soyadınız', phone:'Telefon Numaranız', email:'E-posta (opsiyonel)', notes:'Not (opsiyonel) — örn. doğum günü, bebek sandalyesi', today:'Bugün', tomorrow:'Yarın', send:'📅 Rezervasyon İsteği Gönder', sending:'Gönderiliyor...',
     pick:'Gün ve saat seçin', people:'kişi', successTitle:'İsteğiniz alındı', successMsg:'Rezervasyon isteğiniz işletmeye iletildi. Onaylandığında sizinle iletişime geçilecek.', errName:'Adınızı girin', errPhone:'Telefon numaranızı girin', errTime:'Gün ve saat seçin', noTimes:'Bu gün için uygun saat kalmadı', other:'Diğer saat' },
-  en: { title:'Online Reservation', invalidTitle:'Invalid Link', invalidMsg:'Please use the reservation link shared by the business.', closedTitle:'Online reservations closed', closedMsg:'This business is not accepting online reservations right now. Please call them.', errorTitle:'Page could not load', errorMsg:'Something went wrong, please try again later.',
+  en: { mktConsent:'I want to hear about offers and discounts by SMS (a confirmation link will be sent to your phone).', kvkkNote:'Your details are used for your order/reservation. ', kvkkLink:'Privacy notice', title:'Online Reservation', invalidTitle:'Invalid Link', invalidMsg:'Please use the reservation link shared by the business.', closedTitle:'Online reservations closed', closedMsg:'This business is not accepting online reservations right now. Please call them.', errorTitle:'Page could not load', errorMsg:'Something went wrong, please try again later.',
     day:'📅 Day', otherDate:'Pick a date', time:'🕐 Time', hours:'Reservation hours', party:'👥 Party size', you:'👤 Your details', name:'Full name', phone:'Phone number', email:'Email (optional)', notes:'Note (optional) — e.g. birthday, high chair', today:'Today', tomorrow:'Tomorrow', send:'📅 Send Reservation Request', sending:'Sending...',
     pick:'Choose a day and time', people:'people', successTitle:'Request received', successMsg:'Your reservation request was sent to the business. They will contact you once it is confirmed.', errName:'Please enter your name', errPhone:'Please enter your phone number', errTime:'Choose a day and time', noTimes:'No times left for this day', other:'Other time' },
 };
@@ -75,6 +75,8 @@ function render(){
       <input id="rzName" placeholder="${t('name')}" autocomplete="name" value="${vals.name}">
       <div class="two"><input id="rzPhone" placeholder="${t('phone')}" inputmode="tel" autocomplete="tel" value="${vals.phone}"><input id="rzEmail" type="email" placeholder="${t('email')}" autocomplete="email" autocapitalize="none" value="${vals.email}"></div>
       <textarea id="rzNotes" placeholder="${t('notes')}">${vals.notes}</textarea>
+      <label class="mkt-opt"><input type="checkbox" id="rzMkt"> <span>${t('mktConsent')}</span></label>
+      <small class="kvkk-note">${t('kvkkNote')}<a href="/aydinlatma/?r=${encodeURIComponent(RESTAURANT_CODE || '')}" target="_blank" rel="noopener">${t('kvkkLink')}</a></small>
     </div>
     <div class="summary" id="rzSummary"></div>
     <p class="err" id="rzErr"></p>
@@ -125,6 +127,7 @@ async function sendReservation(){
     p_party: STATE.party, p_time: new Date(STATE.day + 'T' + STATE.time).toISOString(), p_notes: notes || null, p_children: STATE.kids || 0, p_needs: STATE.high ? ['high_chair'] : [] });
   btn.disabled = false; btn.textContent = t('send');
   if(error){ err.textContent = error.message; return; }
+  if((document.getElementById('rzMkt') || {}).checked) sb.rpc('request_marketing_optin', { p_restaurant_code: RESTAURANT_CODE, p_name: name, p_phone: phone, p_source: 'reservation' }).then(() => {}, () => {});
   setApp(stateHtml('✅', t('successTitle'), t('successMsg')));
 }
 document.documentElement.lang = STATE.lang;

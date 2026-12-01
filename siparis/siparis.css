@@ -140,3 +140,8 @@ html.emoji-noto body,html.emoji-noto input,html.emoji-noto select,html.emoji-not
 
 .when-hint{display:block;margin-top:6px;font-size:12.5px;color:var(--muted);}
 .when-hint[hidden]{display:none;}
+
+.mkt-opt{display:flex;align-items:flex-start;gap:8px;font-size:13px;font-weight:600;line-height:1.4;margin:12px 0 4px;cursor:pointer;text-align:left;}
+.mkt-opt input{width:auto;margin:2px 0 0;flex-shrink:0;}
+.kvkk-note{display:block;font-size:11.5px;color:var(--muted);margin:0 0 10px;text-align:left;line-height:1.4;}
+.kvkk-note a{color:var(--accent);}
