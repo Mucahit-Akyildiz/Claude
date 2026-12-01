@@ -772,7 +772,7 @@ async function wbBulkConsent(){
   if(!data.sms_enabled){ uiAlert('SMS gönderimi kapalı. Önce Ayarlar › Entegrasyonlar › SMS bölümünden SMS hesabınızı bağlayın.'); return; }
   if(!data.eligible){ uiAlert('Onay SMS\'i gönderilecek müşteri yok. Onayı olmayan herkese daha önce gönderilmiş ya da telefonları kayıtlı değil.'); return; }
   const n = data.eligible, now = Math.min(n, 400);
-  if(!(await uiConfirm(`${n} müşteriye onay SMS'i gönderilsin mi?${n > 400 ? ` (Günlük sınır nedeniyle şimdi ${now} kişiye gider, kalanlar için yarın tekrar basın.)` : ''}\n\nMesaj yalnızca onay bağlantısı içerir, kampanya içermez:\n"${(APP.config && APP.config.restaurant_name) || 'İşletmeniz'}: Kampanya ve indirimlerden SMS ile haberdar olmak isterseniz onaylayın: (bağlantı)"\n\nHer müşteriye yalnızca bir kez gönderilir. SMS ücreti SMS hesabınızdan düşer.`))) return;
+  if(!(await uiConfirm(`${n} müşteriye onay SMS'i gönderilsin mi?${n > 400 ? ` (Günlük sınır nedeniyle şimdi ${now} kişiye gider, kalanlar için yarın tekrar basın.)` : ''}\n\nMesaj yalnızca onay bağlantısı içerir, kampanya içermez:\n"${(getSession() || {}).restaurant_name || 'İşletmeniz'}: Kampanya ve indirimlerden SMS ile haberdar olmak isterseniz onaylayın: (bağlantı)"\n\nHer müşteriye yalnızca bir kez gönderilir. SMS ücreti SMS hesabınızdan düşer.`))) return;
   const r = await withLoadingOverlay(sb.rpc('request_bulk_consent', { p_token: tok, p_send: true }));
   if(r.error){ uiAlert(r.error.message); return; }
   showToast(`📩 ${r.data.sent} müşteriye onay SMS'i gönderildi${r.data.remaining ? ` · ${r.data.remaining} kişi kaldı (yarın tekrar basın)` : ''}`);
