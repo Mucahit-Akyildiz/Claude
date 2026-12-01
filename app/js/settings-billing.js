@@ -425,11 +425,14 @@ function renderBillingSettings(el, session){
   // Google Play, uygulama içinde Play Billing dışı dijital abonelik satışını
   // yasaklıyor - native uygulamada ödeme/havale ekranı gösterilmez, sadece
   // abonelik durumu bilgisi kalır (web'de akış aynen devam eder).
+  // Android uygulamasında ödeme yalnızca Google Play Billing ile (Play politikası).
   if(isNativeApp()){
+    const pkgName = lic && ((typeof PACKAGES_BY_ID !== 'undefined' && PACKAGES_BY_ID[lic.package_id] || {}).name || lic.package_id);
+    const play = typeof playAvailable === 'function' && playAvailable();
     el.innerHTML = `<div class="u-mwn box">
       <h2>💳 Abonelik</h2>
-      ${lic ? `<p>Paket: <b>${escapeHtml(lic.package_id)}</b> · Bitiş: <b>${lic.expires_at ? new Date(lic.expires_at).toLocaleDateString('tr-TR') : 'Süresiz'}</b></p>` : ''}
-      <p class="muted">Abonelik işlemleri bu uygulama üzerinden yapılamaz; lütfen bir bilgisayar veya tarayıcıdan hesabınıza giriş yapın.</p>
+      ${lic ? `<p>Paket: <b>${escapeHtml(pkgName || '')}</b> · Bitiş: <b>${lic.expires_at ? new Date(lic.expires_at).toLocaleDateString('tr-TR') : 'Süresiz'}</b></p>` : ''}
+      ${play ? playBillingHtml(lic) : '<p class="muted">Aboneliği Play Store\'dan indirdiğiniz Peyktan Android uygulamasından başlatabilirsiniz.</p>'}
     </div>`;
     return;
   }
