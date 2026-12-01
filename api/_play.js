@@ -39,6 +39,7 @@ async function gapi(path, method) {
   return j;
 }
 // Aboneliği Google'dan okur, onaylanmamışsa onaylar (3 gün içinde onaylanmayan satın alım iade edilir), veritabanına işler.
+const plog = (sb, kind, token, ok, detail) => sb.rpc('_play_log', { p_kind: kind, p_token: token || '', p_ok: ok, p_detail: String(detail || '') }).then(() => {}, () => {});
 async function syncPurchase(sb, purchaseToken) {
   const sub = await gapi('/purchases/subscriptionsv2/tokens/' + encodeURIComponent(purchaseToken));
   const items = sub.lineItems || [];
@@ -47,7 +48,7 @@ async function syncPurchase(sb, purchaseToken) {
   const rid = ((sub.externalAccountIdentifiers || {}).obfuscatedExternalAccountId) || '';
   if (!/^[0-9a-f-]{36}$/i.test(rid)) throw new Error('Satın alımda işletme kimliği yok');
   if (sub.acknowledgementState === 'ACKNOWLEDGEMENT_STATE_PENDING' && productId) {
-    try { await gapi('/purchases/subscriptions/' + encodeURIComponent(productId) + '/tokens/' + encodeURIComponent(purchaseToken) + ':acknowledge', 'POST'); } catch (e) { /* bir sonraki bildirimde tekrar denenir */ }
+    try { await gapi('/purchases/subscriptions/' + encodeURIComponent(productId) + '/tokens/' + encodeURIComponent(purchaseToken) + ':acknowledge', 'POST'); await plog(sb, 'ack', purchaseToken, true, productId); } catch (e) { await plog(sb, 'ack', purchaseToken, false, e.message); }
   }
   const auto = !!(items[0] && items[0].autoRenewingPlan && items[0].autoRenewingPlan.autoRenewEnabled);
   const { data, error } = await sb.rpc('_play_apply', { p_restaurant: rid, p_token: purchaseToken, p_product: productId, p_state: sub.subscriptionState || '', p_expires: exp ? new Date(exp).toISOString() : null, p_auto: auto, p_raw: sub });
@@ -65,6 +66,7 @@ module.exports = async function playHandler(req, res) {
       if (!process.env.PLAY_RTDN_SECRET || req.query.k !== process.env.PLAY_RTDN_SECRET) { res.status(403).json({ error: 'Yetkisiz' }); return; }
       let msg = {}; try { msg = JSON.parse(Buffer.from(((body.message || {}).data) || '', 'base64').toString('utf8') || '{}'); } catch (e) { msg = {}; }
       const n = msg.subscriptionNotification;
+      await plog(sb, 'rtdn', n && n.purchaseToken, true, JSON.stringify(n || msg.testNotification || {}).slice(0, 300));
       if (n && n.purchaseToken && (!msg.packageName || msg.packageName === PKG)) await syncPurchase(sb, n.purchaseToken);
       res.status(200).json({ ok: true }); return;
     }
@@ -80,6 +82,7 @@ module.exports = async function playHandler(req, res) {
     if (String(out.restaurant_id) !== String(ses.restaurant_id)) { res.status(403).json({ error: 'Bu satın alım başka bir işletmeye ait.' }); return; }
     res.status(200).json({ ok: true, active: !!out.active, expires_at: out.expires_at, package_id: out.package_id });
   } catch (e) {
+    await plog(sb, req.query.rtdn ? 'rtdn_err' : 'play_err', '', false, e && e.message);
     // Pub/Sub 2xx dışındaki yanıtlarda tekrar dener; geçici Google hatalarında bu istenen davranış.
     res.status(req.query.rtdn ? 500 : 502).json({ error: String(e && e.message || e).slice(0, 300) });
   }
