@@ -48,7 +48,8 @@ async function pbRestoreCheck(){
   if(['settings', 'devicePrinters'].includes(APP.view) && typeof render === 'function') render();
 }
 // Tarayıcıdan bu sitenin verisini kalıcı tutmasını iste (hafıza dolunca silinmesin).
-try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(p => { if(!p) navigator.storage.persist(); }); }catch(e){}
+// Firefox bunu açılır izin sorusu olarak gösteriyor; orada sorulmaz (yedek zaten sunucuda).
+try{ if(navigator.storage && navigator.storage.persist && !/Firefox\//.test(navigator.userAgent)) navigator.storage.persisted().then(p => { if(!p) navigator.storage.persist(); }); }catch(e){}
 setInterval(() => { pbRestoreCheck(); }, 5000);
 setInterval(pbSaveTick, 20000);
 window.addEventListener('pagehide', () => { pbSaveTick(); });
