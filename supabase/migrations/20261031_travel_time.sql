@@ -305,3 +305,4 @@ alter table customers add column if not exists created_by uuid, add column if no
 -- 2026-11-29: Google Play abonelikleri: packages.play_product_id/play_base_plan, play_subscriptions tablosu, _play_apply (service_role), get_play_products, admin_set_package_play; admin_list_packages Play alanlarını döner.
 -- 2026-11-30: get_play_products_by_login (süresi dolmuş işletme Android'de yönetici bilgileriyle Play aboneliği başlatır; anon'a açık, verify_restaurant_credentials ile doğrular).
 -- 2026-11-30: packages.play_product_id/play_base_plan dolduruldu (peyktan_baslangic/standart/profesyonel/kurumsal, aylik).
+-- 2026-12-01: get_play_products(+_by_login) current'a purchase_token/package_id eklendi; _play_apply yükseltmede aynı bitiş tarihinde de paketi günceller (süre kısalmaz).

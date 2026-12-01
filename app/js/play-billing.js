@@ -14,24 +14,50 @@ function playBillingHtml(lic){
   if(!PLAY){ playLoad().then(() => { const w = document.getElementById('playBillBox'); if(w) w.outerHTML = playBillingHtml(lic); }); return '<div id="playBillBox" class="play-bill"><span class="sub-soon">Google Play yükleniyor…</span></div>'; }
   const cur = PLAY.current, prods = PLAY.products || [], mine = prods.find(p => p.package_id === (lic && lic.package_id)) || prods[0];
   const live = cur && /ACTIVE|GRACE/.test(cur.state || '') && cur.auto_renewing;
-  if(live) return `<div id="playBillBox" class="play-bill"><span class="sub-soon">✅ Google Play ile otomatik yenileniyor</span><button type="button" class="ghost-btn" ${act('playManage')}>Aboneliği yönet</button></div>`;
+  if(live){
+    const others = prods.filter(p => p.product_id !== cur.product_id);
+    return `<div id="playBillBox" class="play-bill"><span class="sub-soon">✅ Google Play ile otomatik yenileniyor</span>
+      ${others.length ? `<button type="button" class="ghost-btn" ${act('playPickChange')}>📦 Paketi değiştir</button>` : ''}
+      <button type="button" class="ghost-btn" ${act('playManage')}>Aboneliği yönet / iptal</button></div>`;
+  }
   if(!mine) return '<div id="playBillBox" class="play-bill"><span class="sub-soon">🔜 Google Play ile ödeme yakında</span></div>';
   return `<div id="playBillBox" class="play-bill"><button type="button" id="playBuyBtn" ${act('playBuy', mine.package_id)}>▶ Google Play ile abone ol</button><small class="muted">${escapeHtml(mine.name)} · her ay kartınızdan otomatik ödenir · istediğiniz zaman iptal</small></div>`;
 }
-async function playBuy(pkgId){
+// Paket yükseltme / düşürme: Google Play eski aboneliği yenisiyle değiştirir.
+// Yükseltme hemen geçer (kalan günlerin farkı alınır); düşürme mevcut dönem bitince başlar.
+function playPickChange(){
+  const cur = PLAY && PLAY.current, prods = (PLAY && PLAY.products) || [];
+  const curP = prods.find(p => p.product_id === (cur && cur.product_id)) || {};
+  const bg = document.createElement('div'); bg.className = 'dg-bg'; bg.style.zIndex = 3000;
+  bg.innerHTML = `<div class="dg-card uc-card" style="max-width:520px;text-align:left;"><div class="uc-msg"><p><b>📦 Paketi değiştir</b></p>
+    <p class="muted u-fs12">Üst pakete geçiş hemen başlar; bu dönemin kalan günlerinin farkını Google Play hesaplayıp alır. Alt pakete geçiş, mevcut dönem bitince başlar.</p></div>
+    ${prods.map(p => { const now = p.product_id === curP.product_id, up = Number(p.price) > Number(curP.price || 0);
+      return `<button type="button" class="${now ? 'ghost-btn' : ''}" style="width:100%;margin-top:8px;" ${now ? 'disabled' : act('playChange', p.package_id)}>${now ? '✓ ' : (up ? '⬆️ ' : '⬇️ ')}${escapeHtml(p.name)} · ${money(Number(p.price) || 0)}/ay${now ? ' (mevcut)' : ''}</button>`; }).join('')}
+    <button type="button" class="ghost-btn" style="width:100%;margin-top:12px;" data-close="1">Vazgeç</button></div>`;
+  bg.addEventListener('click', e => { if(e.target === bg || e.target.closest('[data-close]') || e.target.closest('button[data-click]')) bg.remove(); });
+  document.body.appendChild(bg);
+}
+async function playChange(pkgId){
+  const cur = PLAY && PLAY.current, prods = (PLAY && PLAY.products) || [];
+  const p = prods.find(x => x.package_id === pkgId), curP = prods.find(x => x.product_id === (cur && cur.product_id));
+  if(!p || !cur || !cur.purchase_token) return playBuy(pkgId);
+  const up = Number(p.price) > Number((curP || {}).price || 0);
+  return playBuy(pkgId, { oldPurchaseToken: cur.purchase_token, oldProductIdentifier: cur.product_id, replacementMode: up ? 'CHARGE_PRORATED_PRICE' : 'DEFERRED' });
+}
+async function playBuy(pkgId, change){
   const NP = playPlugin(); if(!NP){ uiAlert('Google Play ödemesi yalnızca Android uygulamasında kullanılabilir.'); return; }
   const p = ((PLAY && PLAY.products) || []).find(x => x.package_id === pkgId); if(!p) return;
   const b = document.getElementById('playBuyBtn'); if(b){ b.disabled = true; b.textContent = 'Google Play açılıyor…'; }
   try{
     const ses = getSession(), cred = PLAY_CRED;
-    const tx = await NP.purchaseProduct({ productIdentifier: p.product_id, planIdentifier: p.base_plan, productType: 'subs', appAccountToken: PLAY.restaurant_id || (ses && ses.restaurant_id), autoAcknowledgePurchases: false });
+    const tx = await NP.purchaseProduct(Object.assign({ productIdentifier: p.product_id, planIdentifier: p.base_plan, productType: 'subs', appAccountToken: PLAY.restaurant_id || (ses && ses.restaurant_id), autoAcknowledgePurchases: false }, change || {}));
     if(!tx || !tx.purchaseToken) throw new Error('Satın alım tamamlanmadı');
     const auth = cred ? { code: cred.code, username: cred.username, password: cred.password } : { token: ses.session_token };
     const r = await withLoadingOverlay(fetch('/api/payment-callback?play=1', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ purchaseToken: tx.purchaseToken }, auth)) }));
     const j = await r.json().catch(() => ({}));
     if(!r.ok) throw new Error(j.error || 'Ödeme doğrulanamadı');
     PLAY = null;
-    showToast('✅ Abonelik başladı · her ay otomatik yenilenecek');
+    showToast(change ? (change.replacementMode === 'DEFERRED' ? '✅ Paket değişikliği alındı · mevcut dönem bitince geçerli olacak' : '✅ Paketiniz yükseltildi') : '✅ Abonelik başladı · her ay otomatik yenilenecek');
     if(cred){ PLAY_CRED = null; APP.authScreen = 'login'; render(); ['codeInput','userInput'].forEach((id, i) => { const el = document.getElementById(id); if(el) el.value = i ? cred.username : cred.code; }); return; }
     if(typeof renderSettingsContent === 'function') renderSettingsContent(getSession());
   }catch(e){
