@@ -596,6 +596,33 @@ CREATE FUNCTION public._connector_by_inbound(p_key uuid) RETURNS json
 
 
 --
+-- Name: _consent_link(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public._consent_link(p_customer uuid) RETURNS text
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+  select 'https://www.peyktan.com/onay/?t=' || consent_token from customers where id = p_customer $$;
+
+
+--
+-- Name: _consent_log(uuid, uuid, text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public._consent_log(p_rid uuid, p_cid uuid, p_action text, p_source text) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare h json; begin
+  begin h := current_setting('request.headers', true)::json; exception when others then h := null; end;
+  insert into consent_log(restaurant_id, customer_id, phone, action, source, ip, user_agent)
+  select p_rid, p_cid, c.phone, p_action, p_source, left(split_part(coalesce(h->>'x-forwarded-for', h->>'x-real-ip', ''), ',', 1), 60), left(coalesce(h->>'user-agent',''), 300)
+    from customers c where c.id = p_cid;
+end $$;
+
+
+--
 -- Name: _contact_auto_customer_trg(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -2512,21 +2539,43 @@ CREATE FUNCTION public._play_apply(p_restaurant uuid, p_token text, p_product te
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'public', 'pg_temp'
     AS $$
-declare v_pkg text; v_cur timestamptz; v_active boolean;
+declare v_pkg text; v_cur timestamptz; v_active boolean; v_best text; v_max timestamptz;
 begin
   if not exists (select 1 from restaurants where id = p_restaurant) then raise exception 'İşletme bulunamadı'; end if;
-  select id into v_pkg from packages where play_product_id = p_product limit 1;
-  insert into play_subscriptions(purchase_token, restaurant_id, package_id, product_id, state, expires_at, auto_renewing, raw)
-    values (p_token, p_restaurant, v_pkg, p_product, p_state, p_expires, p_auto, p_raw)
+  select id into v_pkg from packages where play_product_id = p_product or apple_product_id = p_product limit 1;
+  insert into play_subscriptions(purchase_token, restaurant_id, package_id, product_id, state, expires_at, auto_renewing, raw, store)
+    values (p_token, p_restaurant, v_pkg, p_product, p_state, p_expires, p_auto, p_raw, case when p_token like 'apple:%' then 'apple' else 'google' end)
   on conflict (purchase_token) do update set state = excluded.state, expires_at = excluded.expires_at, auto_renewing = excluded.auto_renewing,
     package_id = coalesce(excluded.package_id, play_subscriptions.package_id), raw = excluded.raw, updated_at = now();
   v_active := p_state in ('SUBSCRIPTION_STATE_ACTIVE','SUBSCRIPTION_STATE_IN_GRACE_PERIOD','SUBSCRIPTION_STATE_CANCELED') and p_expires > now();
   select expires_at into v_cur from restaurants where id = p_restaurant;
-  if v_active and (v_cur is null or p_expires > v_cur) then
-    update restaurants set expires_at = p_expires, package_id = coalesce(v_pkg, package_id) where id = p_restaurant;
+  -- Geçerli (ödenmiş dönemi süren) tüm Play aboneliklerine bakılır: paket = en yüksek fiyatlı geçerli abonelik.
+  -- Böylece alt pakete geçiş (DEFERRED) eski dönem bitene kadar üst paketi korur; yükseltme hemen geçer.
+  select ps.package_id into v_best from play_subscriptions ps join packages p on p.id = ps.package_id
+    where ps.restaurant_id = p_restaurant and ps.expires_at > now()
+      and ps.state in ('SUBSCRIPTION_STATE_ACTIVE','SUBSCRIPTION_STATE_IN_GRACE_PERIOD','SUBSCRIPTION_STATE_CANCELED')
+    order by p.price desc limit 1;
+  select max(expires_at) into v_max from play_subscriptions
+    where restaurant_id = p_restaurant and expires_at > now()
+      and state in ('SUBSCRIPTION_STATE_ACTIVE','SUBSCRIPTION_STATE_IN_GRACE_PERIOD','SUBSCRIPTION_STATE_CANCELED');
+  if v_best is not null then
+    update restaurants set package_id = v_best, expires_at = greatest(coalesce(v_cur, v_max), v_max) where id = p_restaurant;
   end if;
-  return json_build_object('active', v_active, 'expires_at', greatest(coalesce(v_cur, p_expires), p_expires), 'package_id', v_pkg);
+  return json_build_object('active', v_active, 'expires_at', greatest(coalesce(v_cur, v_max, p_expires), coalesce(v_max, p_expires)), 'package_id', coalesce(v_best, v_pkg));
 end $$;
+
+
+--
+-- Name: _play_log(text, text, boolean, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public._play_log(p_kind text, p_token text, p_ok boolean, p_detail text) RETURNS void
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+  insert into play_events(kind, token, ok, detail) values (p_kind, left(p_token, 40), p_ok, left(p_detail, 500));
+  delete from play_events where at < now() - interval '30 days';
+$$;
 
 
 --
@@ -5061,7 +5110,7 @@ CREATE FUNCTION public.admin_list_packages(p_token uuid) RETURNS json
 begin
   perform _platform_admin_check(p_token);
   return (select coalesce(json_agg(row_to_json(t) order by t.sort_order), '[]'::json) from (
-    select p.id, p.name, p.description, p.max_users, p.max_branches, p.price, p.price_yearly, p.is_popular, p.active, p.features, p.included_addons, p.sort_order, p.play_product_id, p.play_base_plan,
+    select p.id, p.name, p.description, p.max_users, p.max_branches, p.price, p.price_yearly, p.is_popular, p.active, p.features, p.included_addons, p.sort_order, p.play_product_id, p.play_base_plan, p.apple_product_id,
       (select count(*) from restaurants r where r.package_id = p.id) as restaurant_count
     from packages p
   ) t);
@@ -5382,6 +5431,22 @@ begin
     select distinct fc.id from feature_catalog fc where fc.is_addon and fc.id = any(coalesce(p_addons,'{}')))
   where id = p_id;
 end $$;
+
+
+--
+-- Name: admin_set_package_apple(uuid, text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.admin_set_package_apple(p_token uuid, p_id text, p_product text) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $_$
+begin
+  perform _platform_admin_check(p_token);
+  if not exists(select 1 from packages where id = p_id) then raise exception 'Paket bulunamadı'; end if;
+  if coalesce(trim(p_product),'') <> '' and trim(p_product) !~ '^[A-Za-z0-9][A-Za-z0-9._]{0,99}$' then raise exception 'Ürün kimliği yalnızca harf, rakam, nokta ve alt çizgi içerebilir'; end if;
+  update packages set apple_product_id = nullif(trim(p_product),'') where id = p_id;
+end $_$;
 
 
 --
@@ -8135,6 +8200,26 @@ $$;
 
 
 --
+-- Name: get_consent_info(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.get_consent_info(p_t uuid) RETURNS json
+    LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare c customers%rowtype; r restaurants%rowtype; begin
+  select * into c from customers where consent_token = p_t; if c.id is null then return null; end if;
+  select * into r from restaurants where id = c.restaurant_id;
+  return json_build_object('restaurant', r.name, 'code', r.code,
+    'address', coalesce(nullif(r.invoice_address,''), nullif(r.billing_address,''), r.geo_address),
+    'contact_email', r.email, 'contact_phone', r.phone,
+    'first_name', split_part(coalesce(c.name,''), ' ', 1),
+    'phone_masked', case when length(regexp_replace(coalesce(c.phone,''),'\D','','g')) >= 10 then '*** *** ' || right(regexp_replace(c.phone,'\D','','g'), 4) end,
+    'consent', coalesce(c.marketing_consent, false), 'consent_at', c.consent_at);
+end $$;
+
+
+--
 -- Name: get_courier_job(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -9138,9 +9223,9 @@ CREATE FUNCTION public.get_play_products(p_token uuid) RETURNS json
 declare s staff_sessions%rowtype; begin
   s := _session_check(p_token);
   return json_build_object('restaurant_id', s.restaurant_id,
-    'products', coalesce((select json_agg(json_build_object('package_id', id, 'name', name, 'product_id', play_product_id, 'base_plan', coalesce(play_base_plan,'aylik'), 'price', price) order by sort_order)
-      from packages where active and play_product_id is not null), '[]'::json),
-    'current', (select json_build_object('product_id', product_id, 'state', state, 'expires_at', expires_at, 'auto_renewing', auto_renewing)
+    'products', coalesce((select json_agg(json_build_object('package_id', id, 'name', name, 'product_id', play_product_id, 'apple_product_id', apple_product_id, 'base_plan', coalesce(play_base_plan,'aylik'), 'price', price) order by sort_order)
+      from packages where active and (play_product_id is not null or apple_product_id is not null)), '[]'::json),
+    'current', (select json_build_object('product_id', product_id, 'purchase_token', purchase_token, 'store', store, 'package_id', package_id, 'state', state, 'expires_at', expires_at, 'auto_renewing', auto_renewing)
       from play_subscriptions where restaurant_id = s.restaurant_id order by updated_at desc limit 1));
 end $$;
 
@@ -9157,9 +9242,9 @@ declare v record; begin
   select * into v from verify_restaurant_credentials(p_code, p_username, p_password) limit 1;
   if v.restaurant_id is null then raise exception 'İşletme kodu, kullanıcı adı veya şifre hatalı (yönetici hesabı gerekir)'; end if;
   return json_build_object('restaurant_id', v.restaurant_id, 'package_id', v.package_id,
-    'products', coalesce((select json_agg(json_build_object('package_id', id, 'name', name, 'product_id', play_product_id, 'base_plan', coalesce(play_base_plan,'aylik'), 'price', price) order by sort_order)
-      from packages where active and play_product_id is not null), '[]'::json),
-    'current', (select json_build_object('product_id', product_id, 'state', state, 'expires_at', expires_at, 'auto_renewing', auto_renewing)
+    'products', coalesce((select json_agg(json_build_object('package_id', id, 'name', name, 'product_id', play_product_id, 'apple_product_id', apple_product_id, 'base_plan', coalesce(play_base_plan,'aylik'), 'price', price) order by sort_order)
+      from packages where active and (play_product_id is not null or apple_product_id is not null)), '[]'::json),
+    'current', (select json_build_object('product_id', product_id, 'purchase_token', purchase_token, 'store', store, 'package_id', package_id, 'state', state, 'expires_at', expires_at, 'auto_renewing', auto_renewing)
       from play_subscriptions where restaurant_id = v.restaurant_id order by updated_at desc limit 1));
 end $$;
 
@@ -9177,6 +9262,18 @@ begin
   s := _session_check(p_token);
   return (select json_build_object('status', status, 'error', error) from print_jobs where id = p_id and restaurant_id = s.restaurant_id);
 end $$;
+
+
+--
+-- Name: get_privacy_notice(text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.get_privacy_notice(p_code text) RETURNS json
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+  select json_build_object('restaurant', name, 'address', coalesce(nullif(invoice_address,''), nullif(billing_address,''), geo_address), 'email', email, 'phone', phone)
+    from restaurants where code = p_code $$;
 
 
 --
@@ -10823,7 +10920,7 @@ begin
   return (
     select coalesce(json_agg(row_to_json(c) order by c.name), '[]'::json)
     from (
-      select cu.id, cu.name, cu.phone, cu.email, cu.address, cu.notes, cu.points_balance, cu.total_visits, cu.total_spent, cu.created_at, cu.last_visit_at, cu.birthday, cu.spend_per_point, cu.point_value, cu.birthday_discount_percent, cu.lifetime_points, cu.sms_opt_out, cu.group_ids,
+      select cu.id, cu.name, cu.phone, cu.email, cu.address, cu.notes, cu.points_balance, cu.total_visits, cu.total_spent, cu.created_at, cu.last_visit_at, cu.birthday, cu.spend_per_point, cu.point_value, cu.birthday_discount_percent, cu.lifetime_points, cu.sms_opt_out, cu.group_ids, cu.marketing_consent, cu.consent_at, cu.consent_source,
         (select username from app_users where id = cu.created_by) created_by_name, cu.info_updated_at,
         (select username from app_users where id = cu.updated_by) updated_by_name
       from customers cu
@@ -12629,6 +12726,83 @@ end; $$;
 
 
 --
+-- Name: request_bulk_consent(uuid, boolean); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.request_bulk_consent(p_token uuid, p_send boolean) RETURNS json
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare v_rid uuid; v_name text; c record; n_total int; n_sent int := 0; begin
+  select (x).restaurant_id into v_rid from (select _session_check(p_token, 'crm') x) z;
+  select name into v_name from restaurants where id = v_rid;
+  select count(*) into n_total from customers cu
+   where cu.restaurant_id = v_rid and coalesce(cu.marketing_consent, false) = false and coalesce(cu.consent_source,'') <> 'link_withdraw'
+     and not coalesce(cu.sms_opt_out, false) and _normalize_tr_phone(cu.phone) is not null
+     and not exists(select 1 from consent_log l where l.customer_id = cu.id and l.action = 'requested' and l.source in ('sms','bulk','order','reservation'));
+  if not p_send then
+    return json_build_object('eligible', n_total, 'sms_enabled', coalesce((select sms_enabled from restaurants where id = v_rid), false));
+  end if;
+  if not coalesce((select sms_enabled from restaurants where id = v_rid), false) then raise exception 'SMS gönderimi kapalı. Önce Ayarlar › Entegrasyonlar › SMS''i ayarlayın.'; end if;
+  for c in select cu.id, cu.phone from customers cu
+   where cu.restaurant_id = v_rid and coalesce(cu.marketing_consent, false) = false and coalesce(cu.consent_source,'') <> 'link_withdraw'
+     and not coalesce(cu.sms_opt_out, false) and _normalize_tr_phone(cu.phone) is not null
+     and not exists(select 1 from consent_log l where l.customer_id = cu.id and l.action = 'requested' and l.source in ('sms','bulk','order','reservation'))
+   order by cu.last_visit_at desc nulls last limit 400 loop
+    perform _send_sms(v_rid, c.phone, v_name || ': Kampanya ve indirimlerden SMS ile haberdar olmak isterseniz onaylayın: ' || _consent_link(c.id), 'consent_request');
+    perform _consent_log(v_rid, c.id, 'requested', 'bulk');
+    n_sent := n_sent + 1;
+  end loop;
+  return json_build_object('sent', n_sent, 'remaining', greatest(n_total - n_sent, 0));
+end $$;
+
+
+--
+-- Name: request_customer_consent(uuid, uuid, boolean); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.request_customer_consent(p_token uuid, p_customer uuid, p_send_sms boolean) RETURNS json
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare v_rid uuid; c customers%rowtype; v_name text; v_link text; begin
+  select (x).restaurant_id into v_rid from (select _session_check(p_token, 'crm') x) z;
+  select * into c from customers where id = p_customer and restaurant_id = v_rid; if c.id is null then raise exception 'Müşteri bulunamadı'; end if;
+  select name into v_name from restaurants where id = v_rid;
+  v_link := _consent_link(c.id);
+  if p_send_sms then
+    if nullif(c.phone,'') is null then raise exception 'Müşterinin telefonu yok'; end if;
+    if exists(select 1 from consent_log where customer_id = c.id and action = 'requested' and source = 'sms' and at > now() - interval '30 days') then
+      raise exception 'Bu müşteriye son 30 gün içinde onay SMS''i gönderildi'; end if;
+    perform _send_sms(v_rid, c.phone, v_name || ': Kampanya ve indirimlerden SMS ile haberdar olmak isterseniz onaylayın: ' || v_link, 'consent_request');
+  end if;
+  perform _consent_log(v_rid, c.id, 'requested', case when p_send_sms then 'sms' else 'qr' end);
+  return json_build_object('link', v_link);
+end $$;
+
+
+--
+-- Name: request_marketing_optin(text, text, text, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.request_marketing_optin(p_restaurant_code text, p_name text, p_phone text, p_source text) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare v_rid uuid; v_name text; v_cid uuid; c customers%rowtype; begin
+  select id, name into v_rid, v_name from restaurants where code = p_restaurant_code; if v_rid is null then return false; end if;
+  perform _rate_limit('optin_phone', right(regexp_replace(coalesce(p_phone,''),'\D','','g'),10), 3, interval '1 day');
+  v_cid := _ensure_customer(v_rid, p_name, p_phone);
+  if v_cid is null then return false; end if;
+  select * into c from customers where id = v_cid;
+  if coalesce(c.marketing_consent, false) then return true; end if;
+  perform _send_sms(v_rid, c.phone, v_name || ': Kampanya ve indirimlerden SMS ile haberdar olmak için onaylayın: ' || _consent_link(c.id), 'consent_request');
+  perform _consent_log(v_rid, c.id, 'requested', left(coalesce(p_source,'web'), 20));
+  return true;
+end $$;
+
+
+--
 -- Name: request_public_order_otp(text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -13682,7 +13856,7 @@ begin
   if array_length(p_ids,1) > 2000 then raise exception 'Tek seferde en fazla 2000 müşteri'; end if;
   if length(trim(coalesce(p_text,''))) < 5 then raise exception 'Mesaj metni girin'; end if;
   select name into v_name from restaurants where id = v_rid;
-  for c in select * from customers where restaurant_id = v_rid and id = any(p_ids) and marketing_consent is not false loop
+  for c in select * from customers where restaurant_id = v_rid and id = any(p_ids) and marketing_consent is true loop
     -- Aynı müşteriye 14 gün içinde ikinci kampanya gönderilmez (rahatsız etmemek için).
     -- Kampanya: aynı müşteriye 24 saat içinde ikinci mesaj gönderilmez (yanlışlıkla çift gönderim).
     -- İşletme isterse (p_ignore_24h) bu gönderimde 24 saat kuralı uygulanmaz.
@@ -13690,10 +13864,10 @@ begin
                   and not (p_channel in ('sms','both') and c.phone_changed_at is not null and c.phone_changed_at > sent_at)) then n_skip := n_skip + 1; continue; end if;
     v_msg := replace(replace(replace(replace(p_text, '{adsoyad}', coalesce(trim(c.name), '')), '{soyad}', coalesce(case when strpos(trim(c.name), ' ') > 0 then regexp_replace(trim(c.name), '^.*\s', '') else '' end, '')), '{ad}', coalesce(split_part(c.name, ' ', 1), '')), '{isletme}', coalesce(v_name, ''));
     if position('{degerlendirme}' in v_msg) > 0 then v_msg := replace(v_msg, '{degerlendirme}', _campaign_review_link(c.id)); end if;
-    if p_channel in ('sms','both') and nullif(c.phone,'') is not null then perform _send_sms(v_rid, c.phone, v_msg, 'campaign'); n_sms := n_sms + 1; end if;
+    if p_channel in ('sms','both') and nullif(c.phone,'') is not null then perform _send_sms(v_rid, c.phone, v_msg || E'\nAbonelikten çık: ' || _consent_link(c.id), 'campaign'); n_sms := n_sms + 1; end if;
     if p_channel in ('mail','both') and nullif(c.email,'') is not null then
       perform set_config('peyktan.mail_purpose', 'campaign', true);
-      perform _send_email_r(v_rid, c.email, coalesce(nullif(trim(p_subject),''), v_name || ' - Size özel'), _mail_layout(coalesce(nullif(trim(p_subject),''), 'Size özel 🎉'), '<p style="font-size:15px;line-height:1.6;">' || replace(replace(replace(v_msg,'&','&amp;'),'<','&lt;'), E'\n', '<br>') || '</p>'));
+      perform _send_email_r(v_rid, c.email, coalesce(nullif(trim(p_subject),''), v_name || ' - Size özel'), _mail_layout(coalesce(nullif(trim(p_subject),''), 'Size özel 🎉'), '<p style="font-size:15px;line-height:1.6;">' || replace(replace(replace(v_msg,'&','&amp;'),'<','&lt;'), E'\n', '<br>') || '</p><p style="font-size:12px;color:#888;">Bu mesajları almak istemiyorsanız: <a href="' || _consent_link(c.id) || '">abonelikten çıkın</a></p>'));
       n_mail := n_mail + 1;
     end if;
     insert into winback_log(restaurant_id, customer_id, channel, sent_by) values (v_rid, c.id, p_channel, v_uid);
@@ -14360,15 +14534,15 @@ begin
   if array_length(p_ids,1) > 500 then raise exception 'Tek seferde en fazla 500 müşteri'; end if;
   if length(trim(coalesce(p_text,''))) < 5 then raise exception 'Mesaj metni girin'; end if;
   select name into v_name from restaurants where id = v_rid;
-  for c in select * from customers where restaurant_id = v_rid and id = any(p_ids) and marketing_consent is not false loop
+  for c in select * from customers where restaurant_id = v_rid and id = any(p_ids) and marketing_consent is true loop
     -- Aynı müşteriye 14 gün içinde ikinci kampanya gönderilmez (rahatsız etmemek için).
     if exists(select 1 from winback_log where customer_id = c.id and sent_at > now() - interval '14 days') then n_skip := n_skip + 1; continue; end if;
     v_msg := replace(replace(replace(replace(p_text, '{adsoyad}', coalesce(trim(c.name), '')), '{soyad}', coalesce(case when strpos(trim(c.name), ' ') > 0 then regexp_replace(trim(c.name), '^.*\s', '') else '' end, '')), '{ad}', coalesce(split_part(c.name, ' ', 1), '')), '{isletme}', coalesce(v_name, ''));
     if position('{degerlendirme}' in v_msg) > 0 then v_msg := replace(v_msg, '{degerlendirme}', _campaign_review_link(c.id)); end if;
-    if p_channel in ('sms','both') and nullif(c.phone,'') is not null then perform _send_sms(v_rid, c.phone, v_msg, 'winback'); n_sms := n_sms + 1; end if;
+    if p_channel in ('sms','both') and nullif(c.phone,'') is not null then perform _send_sms(v_rid, c.phone, v_msg || E'\nAbonelikten çık: ' || _consent_link(c.id), 'winback'); n_sms := n_sms + 1; end if;
     if p_channel in ('mail','both') and nullif(c.email,'') is not null then
       perform set_config('peyktan.mail_purpose', 'winback', true);
-      perform _send_email_r(v_rid, c.email, v_name || ' - Sizi özledik', _mail_layout('Sizi özledik 💛', '<p style="font-size:15px;line-height:1.6;">' || replace(replace(replace(v_msg,'&','&amp;'),'<','&lt;'), E'\n', '<br>') || '</p>'));
+      perform _send_email_r(v_rid, c.email, v_name || ' - Sizi özledik', _mail_layout('Sizi özledik 💛', '<p style="font-size:15px;line-height:1.6;">' || replace(replace(replace(v_msg,'&','&amp;'),'<','&lt;'), E'\n', '<br>') || '</p><p style="font-size:12px;color:#888;">Bu mesajları almak istemiyorsanız: <a href="' || _consent_link(c.id) || '">abonelikten çıkın</a></p>'));
       n_mail := n_mail + 1;
     end if;
     insert into winback_log(restaurant_id, customer_id, channel, sent_by) values (v_rid, c.id, p_channel, v_uid);
@@ -14427,6 +14601,24 @@ CREATE FUNCTION public.set_close_no_cost(p_token uuid, p_on boolean) RETURNS voi
     AS $$
 declare s staff_sessions%rowtype;
 begin s := _session_check(p_token, 'settings_products'); update restaurants set close_no_cost = p_on where id = s.restaurant_id; end $$;
+
+
+--
+-- Name: set_consent(uuid, boolean); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.set_consent(p_t uuid, p_accept boolean) RETURNS json
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare c customers%rowtype; begin
+  select * into c from customers where consent_token = p_t for update; if c.id is null then raise exception 'Bağlantı geçersiz'; end if;
+  perform _rate_limit('consent', p_t::text, 20, interval '1 hour');
+  update customers set marketing_consent = p_accept, consent_at = now(), consent_source = case when p_accept then 'link' else 'link_withdraw' end,
+    sms_opt_out = case when p_accept then false else sms_opt_out end where id = c.id;
+  perform _consent_log(c.restaurant_id, c.id, case when p_accept then 'granted' else 'withdrawn' end, 'link');
+  return json_build_object('consent', p_accept);
+end $$;
 
 
 --
@@ -18746,6 +18938,42 @@ CREATE TABLE public.companies (
 
 
 --
+-- Name: consent_log; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.consent_log (
+    id bigint NOT NULL,
+    restaurant_id uuid NOT NULL,
+    customer_id uuid,
+    phone text,
+    action text NOT NULL,
+    source text,
+    at timestamp with time zone DEFAULT now() NOT NULL,
+    ip text,
+    user_agent text
+);
+
+
+--
+-- Name: consent_log_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.consent_log_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: consent_log_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.consent_log_id_seq OWNED BY public.consent_log.id;
+
+
+--
 -- Name: customer_groups; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -18816,7 +19044,8 @@ CREATE TABLE public.customers (
     info_updated_at timestamp with time zone,
     phone_changed_at timestamp with time zone,
     sms_opt_out boolean DEFAULT false NOT NULL,
-    group_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL
+    group_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    consent_token uuid DEFAULT gen_random_uuid() NOT NULL
 );
 
 
@@ -19373,7 +19602,8 @@ CREATE TABLE public.packages (
     price_yearly numeric,
     included_addons text[] DEFAULT '{}'::text[] NOT NULL,
     play_product_id text,
-    play_base_plan text
+    play_base_plan text,
+    apple_product_id text
 );
 
 
@@ -19454,6 +19684,39 @@ CREATE TABLE public.platform_admins (
 
 
 --
+-- Name: play_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.play_events (
+    id bigint NOT NULL,
+    at timestamp with time zone DEFAULT now() NOT NULL,
+    kind text,
+    token text,
+    ok boolean,
+    detail text
+);
+
+
+--
+-- Name: play_events_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.play_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: play_events_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.play_events_id_seq OWNED BY public.play_events.id;
+
+
+--
 -- Name: play_subscriptions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -19467,7 +19730,8 @@ CREATE TABLE public.play_subscriptions (
     auto_renewing boolean,
     raw jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    store text DEFAULT 'google'::text NOT NULL
 );
 
 
@@ -20457,6 +20721,13 @@ ALTER TABLE ONLY public.client_errors ALTER COLUMN id SET DEFAULT nextval('publi
 
 
 --
+-- Name: consent_log id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consent_log ALTER COLUMN id SET DEFAULT nextval('public.consent_log_id_seq'::regclass);
+
+
+--
 -- Name: ip_hits id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -20475,6 +20746,13 @@ ALTER TABLE ONLY public.login_failures ALTER COLUMN id SET DEFAULT nextval('publ
 --
 
 ALTER TABLE ONLY public.mail_outbox ALTER COLUMN id SET DEFAULT nextval('public.mail_outbox_id_seq'::regclass);
+
+
+--
+-- Name: play_events id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.play_events ALTER COLUMN id SET DEFAULT nextval('public.play_events_id_seq'::regclass);
 
 
 --
@@ -20694,6 +20972,14 @@ ALTER TABLE ONLY public.companies
 
 ALTER TABLE ONLY public.company_sessions
     ADD CONSTRAINT company_sessions_pkey PRIMARY KEY (token);
+
+
+--
+-- Name: consent_log consent_log_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.consent_log
+    ADD CONSTRAINT consent_log_pkey PRIMARY KEY (id);
 
 
 --
@@ -21078,6 +21364,14 @@ ALTER TABLE ONLY public.platform_admins
 
 ALTER TABLE ONLY public.platform_settings
     ADD CONSTRAINT platform_settings_pkey PRIMARY KEY (key);
+
+
+--
+-- Name: play_events play_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.play_events
+    ADD CONSTRAINT play_events_pkey PRIMARY KEY (id);
 
 
 --
@@ -21795,6 +22089,13 @@ CREATE INDEX company_sessions_origin_user_idx ON public.company_sessions USING b
 
 
 --
+-- Name: consent_log_cust; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX consent_log_cust ON public.consent_log USING btree (customer_id, at DESC);
+
+
+--
 -- Name: cor_external_uq; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -21813,6 +22114,13 @@ CREATE INDEX cor_pending_rest ON public.customer_order_requests USING btree (res
 --
 
 CREATE INDEX customer_groups_rid ON public.customer_groups USING btree (restaurant_id) WHERE (deleted_at IS NULL);
+
+
+--
+-- Name: customers_consent_token_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX customers_consent_token_key ON public.customers USING btree (consent_token);
 
 
 --
@@ -24753,6 +25061,12 @@ ALTER TABLE public.companies ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.company_sessions ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: consent_log; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.consent_log ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: customer_groups; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -24973,6 +25287,12 @@ ALTER TABLE public.platform_admins ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.platform_settings ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: play_events; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.play_events ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: play_subscriptions; Type: ROW SECURITY; Schema: public; Owner: -
