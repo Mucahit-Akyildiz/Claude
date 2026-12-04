@@ -756,6 +756,7 @@ async function refreshCompaniesList(admin){
               <button class="sbtn" style="margin:0;${c.is_active ? 'background:var(--red);color:var(--btn-ink);' : ''}" ${act('toggleCompanyActive', c.id, !c.is_active)}>${c.is_active ? 'Pasif Et' : 'Aktif Et'}</button>
               <button class="u-m0 sbtn" ${act('openEntitlementsModal','company', c.id, c.name)}>🧩 Eklentiler</button>
               <button class="u-m0 sbtn" ${act('openUsageFor', c.id)}>📈 API Kullanımı</button>
+              <button class="u-m0 sbtn" ${act('openExtendSubscription', c.id, c.name, c.expires_at||'')}>⏳ Süre Uzat</button>
               <button type="button" class="act-btn act-delete" ${act('deleteCompany', c.id, c.name)}>${ICON_TRASH}<span>Sil</span></button>
             </div></td>
           </tr>
@@ -1570,6 +1571,7 @@ function openExtendSubscription(id, name, exp){
   const btn = 'flex:1 1 70px;margin:0;';
   ov.innerHTML = `<div style="background:var(--panel);border:1px solid var(--border);border-radius:18px;padding:18px;max-width:420px;width:100%;text-align:left;">
     <h3 style="margin:0 0 4px;">⏳ Abonelik süresi</h3>
+    <div class="muted" style="font-size:12px;margin-bottom:6px;">Şirkete bağlı işletmelerde süre, şirkete ve tüm şubelerine birlikte uygulanır.</div>
     <div class="muted" style="font-size:13px;margin-bottom:12px;"><b>${escapeHtml(name)}</b> · şu anki bitiş: <b>${cur ? cur.toLocaleDateString('tr-TR') : 'Süresiz'}</b>${cur && cur <= new Date() ? ' <span class="u-red">(dolmuş)</span>' : ''}</div>
     <div style="font-size:12.5px;font-weight:700;margin-bottom:6px;">Süre ekle <span class="u-fw4 muted">(bitişe, dolmuşsa bugüne eklenir)</span></div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">
