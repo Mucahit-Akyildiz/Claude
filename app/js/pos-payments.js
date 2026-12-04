@@ -738,7 +738,7 @@ function printPayReceipt(){
   const totEl = document.getElementById('payFinalTotal');
   const total = totEl ? parseFloat(String(totEl.textContent).replace(/[^\d,.-]/g,'').replace(/\./g,'').replace(',', '.')) : null;
   const name = order.kind === 'takeaway' ? ('Paket ' + (order.customer_name || '#' + (order.daily_number||''))) : tableNameForId(order.table_id);
-  const go = (pr) => printCashReceipt(name, items, isNaN(total) ? null : total, order.daily_number, pr);
+  const go = (pr) => printCashReceipt(name + (order.doc_no ? ' · ' + order.doc_no : ''), items, isNaN(total) ? null : total, order.daily_number, pr);
   // Başka cihazların paylaştığı yazıcı varsa hangi yazıcıdan basılacağı sorulur (son seçim hatırlanır).
   const remotes = typeof getRemotePrinters === 'function' ? getRemotePrinters() : [];
   if(!remotes.length){ go(null); return; }
