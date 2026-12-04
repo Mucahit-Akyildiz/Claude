@@ -2113,6 +2113,22 @@ end; $$;
 
 
 --
+-- Name: _next_doc_no(uuid, text, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public._next_doc_no(p_rid uuid, p_type text, p_at timestamp with time zone DEFAULT now()) RETURNS text
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare y int := extract(year from coalesce(p_at, now()) at time zone 'Europe/Istanbul'); n bigint; begin
+  insert into number_ranges(restaurant_id, doc_type, year, last_no) values (p_rid, p_type, y, 1)
+  on conflict (restaurant_id, doc_type, year) do update set last_no = number_ranges.last_no + 1
+  returning last_no into n;
+  return p_type || '-' || y || '-' || lpad(n::text, 6, '0');
+end $$;
+
+
+--
 -- Name: _normalize_tr_phone(text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -2496,6 +2512,7 @@ CREATE TABLE public.orders (
     pack_cost numeric DEFAULT 0 NOT NULL,
     treat_off boolean DEFAULT false NOT NULL,
     child_count integer DEFAULT 0 NOT NULL,
+    doc_no text,
     CONSTRAINT orders_guest_count_check CHECK (((guest_count >= 1) AND (guest_count <= 99)))
 );
 
@@ -2559,7 +2576,15 @@ begin
     where restaurant_id = p_restaurant and expires_at > now()
       and state in ('SUBSCRIPTION_STATE_ACTIVE','SUBSCRIPTION_STATE_IN_GRACE_PERIOD','SUBSCRIPTION_STATE_CANCELED');
   if v_best is not null then
-    update restaurants set package_id = v_best, expires_at = greatest(coalesce(v_cur, v_max), v_max) where id = p_restaurant;
+    update restaurants set package_id = v_best where id = p_restaurant;
+    if v_cur is not null and v_max > v_cur then
+      if (select company_id from restaurants where id = p_restaurant) is not null then
+        update companies set expires_at = v_max where id = (select company_id from restaurants where id = p_restaurant) and expires_at is not null and expires_at < v_max;
+        update restaurants set expires_at = v_max where company_id = (select company_id from restaurants where id = p_restaurant) and expires_at is not null and expires_at < v_max;
+      else
+        update restaurants set expires_at = v_max where id = p_restaurant;
+      end if;
+    end if;
   end if;
   return json_build_object('active', v_active, 'expires_at', greatest(coalesce(v_cur, v_max, p_expires), coalesce(v_max, p_expires)), 'package_id', coalesce(v_best, v_pkg));
 end $$;
@@ -4032,6 +4057,34 @@ end $$;
 
 
 --
+-- Name: _trg_doc_no(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public._trg_doc_no() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+declare t text := TG_ARGV[0]; begin
+  if TG_OP = 'UPDATE' and old.doc_no is not null then new.doc_no := old.doc_no; return new; end if;
+  if new.doc_no is null and new.restaurant_id is not null then
+    if TG_TABLE_NAME = 'purchase_orders' and coalesce(new.status, 'draft') = 'draft' then return new; end if;
+    new.doc_no := _next_doc_no(new.restaurant_id, t);
+  end if;
+  return new;
+end $$;
+
+
+--
+-- Name: _trg_doc_no_keep(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public._trg_doc_no_keep() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+begin if old.doc_no is not null then new.doc_no := old.doc_no; end if; return new; end $$;
+
+
+--
 -- Name: _trg_enqueue_okc_sale(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -4883,14 +4936,22 @@ declare v_company uuid; v_cur timestamptz; v_new timestamptz;
 begin
   perform _platform_admin_check(p_token);
   select company_id, expires_at into v_company, v_cur from restaurants where id = p_restaurant_id;
-  if not found then raise exception 'İşletme bulunamadı'; end if;
-  if v_company is not null then select expires_at into v_cur from companies where id = v_company; end if;
+  if not found then
+    select id, expires_at into v_company, v_cur from companies where id = p_restaurant_id;
+    if v_company is null then raise exception 'İşletme bulunamadı'; end if;
+  elsif v_company is not null then
+    select greatest(c.expires_at, v_cur) into v_cur from companies c where c.id = v_company;
+  end if;
   if p_unlimited then v_new := null;
   elsif p_until is not null then v_new := ((p_until + 1)::timestamp at time zone 'Europe/Istanbul') - interval '1 second';
   elsif p_days is not null and p_days between 1 and 3660 then v_new := greatest(coalesce(v_cur, now()), now()) + make_interval(days => p_days);
   else raise exception 'Gün sayısı (1-3660) veya bitiş tarihi girin'; end if;
-  if v_company is not null then update companies set expires_at = v_new where id = v_company;
-  else update restaurants set expires_at = v_new where id = p_restaurant_id; end if;
+  if v_company is not null then
+    update companies set expires_at = v_new where id = v_company;
+    update restaurants set expires_at = v_new where company_id = v_company;
+  else
+    update restaurants set expires_at = v_new where id = p_restaurant_id;
+  end if;
   return v_new;
 end $$;
 
@@ -7180,13 +7241,13 @@ CREATE FUNCTION public.delete_purchase_order(p_token uuid, p_id uuid) RETURNS vo
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'public', 'extensions', 'pg_temp'
     AS $$
-declare s staff_sessions%rowtype;
-begin
+declare s staff_sessions%rowtype; v record; begin
   s := _session_check_any(p_token, array['purchasing_orders','purchasing_manage']);
+  select status, doc_no into v from purchase_orders where id = p_id and restaurant_id = s.restaurant_id;
+  if v.status is distinct from 'draft' and v.doc_no is not null then raise exception 'Numaralı belge silinemez; iptal edilmiş olarak kayıtlarda kalır.'; end if;
   delete from purchase_orders where id = p_id and restaurant_id = s.restaurant_id and status in ('draft','cancelled')
     and (_user_has_perm(s.user_id, 'purchasing_manage') or (created_by = s.user_id and status = 'draft'));
-end;
-$$;
+end $$;
 
 
 --
@@ -7967,7 +8028,7 @@ begin
       select k.id, k.order_id, k.table_name, k.item_name, k.qty, coalesce(k.price, 0) price, coalesce(k.price,0)*k.qty total, k.note, k.cancelled_by, k.created_at, coalesce(k.was_pending, true) was_pending
       from kitchen_cancellations k where k.restaurant_id = s.restaurant_id and k.kind = 'item' and k.created_at >= v_from and k.created_at < v_to) x), '[]'::json),
     'orders', coalesce((select json_agg(row_to_json(x) order by x.at desc) from (
-      select o.id, o.daily_number, o.kind,
+      select o.id, o.daily_number, o.doc_no, o.kind,
         coalesce(t.name, case when o.kind = 'waitlist' then '⏳ ' || coalesce(o.customer_name,'Bekleme') else '📦 ' || coalesce(o.customer_name, 'Paket') end) table_name,
         o.customer_name, o.created_at, coalesce(o.cancelled_at, o.created_at) at, coalesce(cb.username, ob.username) cancelled_by,
         coalesce((select json_agg(json_build_object('name', oi.name, 'qty', oi.qty, 'price', oi.price)) from order_items oi where oi.order_id = o.id), '[]'::json) items,
@@ -8708,7 +8769,7 @@ begin
   return (
     select coalesce(json_agg(json_build_object(
       'order_id', o.id, 'table_id', o.table_id, 'kind', o.kind, 'created_at', o.created_at,
-      'daily_number', o.daily_number, 'tags', o.tags, 'guest_count', o.guest_count, 'treat_off', o.treat_off, 'allowance_id', o.allowance_id, 'allowance_name', (select coalesce(al.name, au.username) from allowances al left join app_users au on au.id = al.user_id where al.id = o.allowance_id), 'allowance_remaining', case when o.allowance_id is not null then _allowance_remaining(o.allowance_id) end,
+      'daily_number', o.daily_number, 'doc_no', o.doc_no, 'tags', o.tags, 'guest_count', o.guest_count, 'treat_off', o.treat_off, 'allowance_id', o.allowance_id, 'allowance_name', (select coalesce(al.name, au.username) from allowances al left join app_users au on au.id = al.user_id where al.id = o.allowance_id), 'allowance_remaining', case when o.allowance_id is not null then _allowance_remaining(o.allowance_id) end,
       'customer_name', o.customer_name, 'customer_phone', o.customer_phone, 'delivery_address', o.delivery_address, 'takeaway_type', o.takeaway_type, 'pickup_at', o.pickup_at, 'travel_min', o.travel_min, 'travel_src', o.travel_src, 'travel_checked_at', o.travel_checked_at, 'note', o.note,
       'created_by', o.created_by, 'created_by_name', (select username from app_users where id = o.created_by), 'waitlist_id', o.waitlist_id, 'reservation_id', o.reservation_id, 'child_count', o.child_count, 'reservation', (select json_build_object('time', rr.reservation_time, 'party_size', rr.party_size, 'status', rr.status, 'discount_pct', rr.discount_pct, 'special_name', (select name from special_days where id = rr.special_day_id), 'group_name', rr.group_name, 'deposit_amount', rr.deposit_amount, 'deposit_method', rr.deposit_method, 'deposit_at', rr.deposit_at, 'deposit_applied', rr.deposit_applied_at is not null) from reservations rr where rr.id = o.reservation_id), 'courier_user_id', o.courier_user_id, 'courier_name', (select username from app_users where id = o.courier_user_id), 'dispatched_at', o.dispatched_at, 'delivered_at', o.delivered_at, 'tracking_token', o.tracking_token, 'courier_at', o.courier_at, 'packaging', o.packaging, 'pack_cost', o.pack_cost, 'courier_accepted_at', o.courier_accepted_at, 'courier_offer_at', o.courier_offer_at, 'courier_eta_min', o.courier_eta_min, 'courier_eta_at', o.courier_eta_at,
       'waitlist', (select json_build_object('joined_at', w.joined_at, 'quoted_wait_minutes', w.quoted_wait_minutes, 'party_size', w.party_size, 'status', w.status) from waitlist_entries w where w.id = o.waitlist_id),
@@ -9030,7 +9091,7 @@ declare s staff_sessions%rowtype;
 begin
   s := _session_check_any(p_token, array['reports','payments']);
   return (select coalesce(json_agg(row_to_json(y) order by y.created_at desc), '[]'::json) from (
-    select e.id, e.kind, e.amount, e.method, e.table_name, e.note, e.created_at, e.sales_history_id, u.username staff,
+    select e.id, e.doc_no, e.kind, e.amount, e.method, e.table_name, e.note, e.created_at, e.sales_history_id, u.username staff,
       (select coalesce(sum(oi.qty), 0) from order_items oi where oi.order_id = e.order_id) item_count
     from open_account_entries e left join app_users u on u.id = e.created_by
     where e.restaurant_id = s.restaurant_id and e.account_id = p_account_id
@@ -9820,7 +9881,7 @@ begin
     'waiters', (select string_agg(distinct au3.username, ', ') from order_items oi3 join app_users au3 on au3.id = oi3.added_by where oi3.order_id = h.order_id and oi3.paid and oi3.paid_at = h.closed_at),
     'staff', (select username from app_users where id = h.staff_user_id),
     'customer', (select name from customers where id = h.customer_id),
-    'order_no', (select daily_number from orders where id = h.order_id),
+    'order_no', (select daily_number from orders where id = h.order_id), 'doc_no', (select doc_no from orders where id = h.order_id),
     'items', (select coalesce(json_agg(json_build_object('name', name, 'qty', q, 'price', price, 'total', price*q) order by name), '[]'::json)
       from (select name, price, sum(qty) q from order_items where order_id = h.order_id and paid and paid_at = h.closed_at group by name, price) x),
     'emails', (select coalesce(json_agg(json_build_object('email', email, 'at', created_at) order by created_at desc), '[]'::json) from invoices where history_id = h.id));
@@ -11231,7 +11292,7 @@ begin
   return (
     select coalesce(json_agg(row_to_json(po) order by po.order_date desc), '[]'::json)
     from (
-      select p.id, p.status, p.order_date, p.expected_date, p.received_date, p.notes,
+      select p.id, p.doc_no, p.status, p.order_date, p.expected_date, p.received_date, p.notes,
         p.supplier_id, sp.name as supplier_name, p.created_by, (select username from app_users where id = p.created_by) as created_by_name,
         (select coalesce(sum(i.quantity*i.unit_cost),0) from purchase_order_items i where i.purchase_order_id = p.id) as total_amount,
         (select coalesce(sum(i.quantity),0) from purchase_order_items i where i.purchase_order_id = p.id) as ordered_total,
@@ -19422,6 +19483,18 @@ ALTER TABLE public.notification_log ALTER COLUMN id ADD GENERATED ALWAYS AS IDEN
 
 
 --
+-- Name: number_ranges; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.number_ranges (
+    restaurant_id uuid NOT NULL,
+    doc_type text NOT NULL,
+    year integer NOT NULL,
+    last_no bigint DEFAULT 0 NOT NULL
+);
+
+
+--
 -- Name: offline_order_claims; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -19498,6 +19571,7 @@ CREATE TABLE public.open_account_entries (
     bank_id uuid,
     tip_amount numeric DEFAULT 0 NOT NULL,
     points_earned numeric DEFAULT 0 NOT NULL,
+    doc_no text,
     CONSTRAINT open_account_entries_amount_check CHECK ((amount > (0)::numeric)),
     CONSTRAINT open_account_entries_kind_check CHECK ((kind = ANY (ARRAY['charge'::text, 'payment'::text])))
 );
@@ -19962,7 +20036,8 @@ CREATE TABLE public.purchase_orders (
     notes text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     created_by uuid,
-    share_token uuid
+    share_token uuid,
+    doc_no text
 );
 
 
@@ -20462,6 +20537,7 @@ CREATE TABLE public.stock_counts (
     decided_at timestamp with time zone,
     decide_note text,
     diff_value numeric DEFAULT 0 NOT NULL,
+    doc_no text,
     CONSTRAINT stock_counts_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text])))
 );
 
@@ -20651,7 +20727,8 @@ CREATE TABLE public.waste_log (
     total_cost numeric DEFAULT 0 NOT NULL,
     reason text,
     staff_user_id uuid,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    doc_no text
 );
 
 
@@ -21164,6 +21241,14 @@ ALTER TABLE ONLY public.menus
 
 ALTER TABLE ONLY public.notification_log
     ADD CONSTRAINT notification_log_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: number_ranges number_ranges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.number_ranges
+    ADD CONSTRAINT number_ranges_pkey PRIMARY KEY (restaurant_id, doc_type, year);
 
 
 --
@@ -23454,6 +23539,55 @@ CREATE TRIGGER trg_contact_auto_customer AFTER INSERT OR UPDATE ON public.waitli
 
 
 --
+-- Name: open_account_entries trg_doc_no; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_doc_no BEFORE INSERT ON public.open_account_entries FOR EACH ROW EXECUTE FUNCTION public._trg_doc_no('AH');
+
+
+--
+-- Name: orders trg_doc_no; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_doc_no BEFORE INSERT ON public.orders FOR EACH ROW EXECUTE FUNCTION public._trg_doc_no('SIP');
+
+
+--
+-- Name: purchase_orders trg_doc_no; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_doc_no BEFORE INSERT OR UPDATE OF status ON public.purchase_orders FOR EACH ROW EXECUTE FUNCTION public._trg_doc_no('MS');
+
+
+--
+-- Name: stock_counts trg_doc_no; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_doc_no BEFORE INSERT ON public.stock_counts FOR EACH ROW EXECUTE FUNCTION public._trg_doc_no('SY');
+
+
+--
+-- Name: waste_log trg_doc_no; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_doc_no BEFORE INSERT ON public.waste_log FOR EACH ROW EXECUTE FUNCTION public._trg_doc_no('FR');
+
+
+--
+-- Name: open_account_entries trg_doc_no_keep; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_doc_no_keep BEFORE UPDATE OF doc_no ON public.open_account_entries FOR EACH ROW EXECUTE FUNCTION public._trg_doc_no_keep();
+
+
+--
+-- Name: orders trg_doc_no_keep; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_doc_no_keep BEFORE UPDATE OF doc_no ON public.orders FOR EACH ROW EXECUTE FUNCTION public._trg_doc_no_keep();
+
+
+--
 -- Name: sales_history trg_enqueue_okc_sale; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -25185,6 +25319,12 @@ ALTER TABLE public.menus ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.notification_log ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: number_ranges; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.number_ranges ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: offline_order_claims; Type: ROW SECURITY; Schema: public; Owner: -
