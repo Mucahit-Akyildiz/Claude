@@ -74,7 +74,7 @@ async function showOpenAccEntries(id){
           return `<div class="sp-li oa-li ${ch?'ch':'pay'}" style="--i:${Math.min(i,12)};flex-wrap:wrap;"><span class="sp-dot"></span>
             <span class="oa-ic">${ch ? '📒' : '✅'}</span>
             <div class="cu-id"><b>${ch ? 'Hesaba yazıldı' + (e.item_count ? ' · ' + e.item_count + ' ürün' : '') : 'Tahsilat' + (e.method ? ' (' + (e.method==='cash'?'Nakit':e.method==='card'?'Kart':escapeHtml(e.method)) + ')' : '')}</b>
-              <small>${new Date(e.created_at).toLocaleString('tr-TR', { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' })}${e.table_name ? ' · ' + escapeHtml(e.table_name) : ''}${e.staff ? ' · ' + escapeHtml(e.staff) : ''}${e.note ? ' · ' + escapeHtml(e.note) : ''}</small></div>
+              <small>${e.doc_no ? escapeHtml(e.doc_no) + ' · ' : ''}${new Date(e.created_at).toLocaleString('tr-TR', { day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' })}${e.table_name ? ' · ' + escapeHtml(e.table_name) : ''}${e.staff ? ' · ' + escapeHtml(e.staff) : ''}${e.note ? ' · ' + escapeHtml(e.note) : ''}</small></div>
             <b class="oa-amt">${ch ? '+' : '−'}${money(e.amount)}</b>
             <button type="button" class="pc-btn oad-move" title="Bu hareketi başka kişinin hesabına taşı" ${act('moveOaEntry', e.id, a.id)}>↪ Taşı</button>
             ${e.sales_history_id ? `<button type="button" class="pc-btn oad-toggle" ${act('toggleOaSale', e.sales_history_id, 'oas_'+i)}>🧾 Ürünler</button><div class="oad-items" id="oas_${i}" hidden></div>` : ''}

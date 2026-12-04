@@ -291,7 +291,7 @@ async function renderCancelReportContent(session){
     <div class="fs-panel pa-sec rp-panel" style="--t:var(--danger,#ef4444);">
       <h2>❌ İptal Edilen Masalar <small class="muted">${escapeHtml(reportDateRangeLabel())}</small></h2>
       ${orders.length ? `<div class="cx-grid">${orders.map((o, i) => { const li = orderItems(o); return `<div class="cx-card" style="--i:${Math.min(i,12)};">
-        <div class="cx-top"><b>${escapeHtml(o.table_name||'—')}</b>${o.daily_number ? `<span class="pchip">#${o.daily_number}</span>` : ''}<span class="cx-amt">${money(o.total)}</span></div>
+        <div class="cx-top"><b>${escapeHtml(o.table_name||'—')}</b>${o.daily_number ? `<span class="pchip">#${o.daily_number}</span>` : ''}${o.doc_no ? `<span class="pchip" title="Belge numarası">${escapeHtml(o.doc_no)}</span>` : ''}<span class="cx-amt">${money(o.total)}</span></div>
         <div class="cx-meta"><span>🕒 ${dt(o.at)}</span>${o.cancelled_by ? `<span>👤 ${escapeHtml(o.cancelled_by)}</span>` : ''}</div>
         ${li.length ? `<div class="cx-items">${li.map(x => `<span>${x.qty}× ${escapeHtml(x.name)}</span>`).join('')}</div>` : '<div class="cx-items muted"><span>Ürün girilmeden kapatıldı</span></div>'}
       </div>`; }).join('')}</div>` : '<p class="muted">Bu tarih aralığında iptal edilen masa yok.</p>'}
@@ -423,7 +423,7 @@ async function openSaleDetailModal(historyId){
   bg.onclick = (e) => { if(e.target===bg) bg.remove(); };
   bg.innerHTML = `<div style="background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:20px;max-width:420px;width:100%;max-height:88vh;overflow:auto;">
     <div class="u-row-sb">
-      <h2 class="u-m0">${escapeHtml(label)}${d.order_no ? ' <span class="muted" style="font-size:13px;font-weight:600;">#'+d.order_no+'</span>' : ''}</h2>
+      <h2 class="u-m0">${escapeHtml(label)}${d.order_no ? ' <span class="muted" style="font-size:13px;font-weight:600;">#'+d.order_no+'</span>' : ''}${d.doc_no ? ' <span class="muted" style="font-size:12px;font-weight:600;" title="Belge numarası">· '+escapeHtml(d.doc_no)+'</span>' : ''}</h2>
       <span class="u-xclose" ${act('removeEl','saleDetailModalBg')}>✕</span>
     </div>
     <p class="muted" style="text-align:left;margin:4px 0 4px;font-size:12.5px;">🕒 Sipariş: ${d.ordered_at ? new Date(d.ordered_at).toLocaleString('tr-TR') : '—'} · ✓ Hazır: ${d.ready_at ? new Date(d.ready_at).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'}) : '—'} · 💳 Ödendi: ${new Date(d.closed_at).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'})}</p>

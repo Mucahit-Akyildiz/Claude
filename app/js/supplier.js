@@ -153,7 +153,7 @@ async function renderPurchaseOrdersContent(session){
     ${shown.length ? `<div class="po-grid">${shown.map((p, i) => { const items = (p.items || []).slice().sort(trItemSort), ord = Number(p.ordered_total)||items.reduce((x, it) => x + (Number(it.quantity)||0), 0), rec = Number(p.received_total)||items.reduce((x, it) => x + Math.min(Number(it.received)||0, Number(it.quantity)||0), 0);
       const pct = p.status==='received' ? 100 : ord ? Math.round(rec/ord*100) : 0;
       return `<div class="po-card po-click" ${act('openPoDetail', p.id)} title="Detay için tıklayın" style="--st:${isLate(p) ? 'var(--danger,#ef4444)' : PO_TONE[p.status]||'var(--muted)'};--i:${Math.min(i,12)};">
-        <div class="po-top">${avatarHtml(p.supplier_name||'?')}<div class="cu-id"><b>${escapeHtml(p.supplier_name||'Tedarikçi bekleniyor')}</b><small>${p.created_by_name ? 'Oluşturan: '+escapeHtml(p.created_by_name) : ''}</small></div>${poStatusBadge(p)}</div>
+        <div class="po-top">${avatarHtml(p.supplier_name||'?')}<div class="cu-id"><b>${escapeHtml(p.supplier_name||'Tedarikçi bekleniyor')}</b><small>${p.doc_no ? escapeHtml(p.doc_no) + ' · ' : ''}${p.created_by_name ? 'Oluşturan: '+escapeHtml(p.created_by_name) : ''}</small></div>${poStatusBadge(p)}</div>
         <div class="po-dates"><span class="pchip">📅 ${fmtDateTr(p.order_date)}</span>${p.expected_date ? `<span class="pchip ${isLate(p)?'warn':''}">${isLate(p) ? '⏰ gecikti · ' : '🎯 '}${fmtDateTr(p.expected_date)}</span>` : ''}<span class="pchip">📦 ${items.length} kalem</span></div>
         ${p.status!=='draft' && p.status!=='cancelled' ? `<div class="po-prog"><div class="pcard-mbar"><i style="width:${pct}%;background:var(--st);"></i></div><small>%${pct} teslim alındı</small></div>` : ''}
         ${items.length ? `<div class="po-items">${items.slice(0, 6).map(it => { const q = Number(it.quantity)||0, r = Number(it.received)||0, done = r >= q && q > 0;
@@ -172,7 +172,7 @@ function openPoDetail(id){
   const rec = items.some(i => Number(i.received) > 0);
   const bg = document.createElement('div'); bg.className = 'dg-bg'; bg.style.zIndex = 3000;
   bg.innerHTML = `<div class="dg-card uc-card" style="max-width:520px;text-align:left;">
-    <div class="u-row-sb"><b style="font-size:17px;">🛒 ${escapeHtml(p.supplier_name || 'Tedarikçi bekleniyor')}</b>${poStatusBadge(p)}</div>
+    <div class="u-row-sb"><b style="font-size:17px;">🛒 ${escapeHtml(p.supplier_name || 'Tedarikçi bekleniyor')}</b>${p.doc_no ? `<small class="muted" title="Belge numarası">${escapeHtml(p.doc_no)}</small>` : ''}${poStatusBadge(p)}</div>
     <p class="muted u-fs12" style="margin:4px 0 10px;">📅 ${fmtDateTr(p.order_date)}${p.expected_date ? ' · 🎯 ' + fmtDateTr(p.expected_date) : ''}${p.created_by_name ? ' · 👤 ' + escapeHtml(p.created_by_name) : ''} · 📦 ${items.length} kalem</p>
     <div class="po-items" style="max-height:52vh;overflow:auto;">${items.map(it => { const q = Number(it.quantity)||0, r = Number(it.received)||0, done = r >= q && q > 0;
       return `<div class="po-it ${done?'done':r>0?'part':''}"><span>${done?'✓':r>0?'◐':'○'} ${escapeHtml(it.name)}</span><b>${p.status==='draft' ? fmtQty(q) : fmtQty(r)+' / '+fmtQty(q)} ${escapeHtml(it.unit||'')}</b></div>`; }).join('')}</div>
